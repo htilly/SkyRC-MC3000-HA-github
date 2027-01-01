@@ -343,7 +343,8 @@ void Mc3000Hub::process_checks_() {
     const bool fresh = k.req_ms != 0 && this->channel_rx_ms_[i] > k.req_ms && this->channel_rx_ms_[i] > k.sent_ms;
     char buf[96];
     if (fresh && (c.status == ChannelStatus::Charge || c.status == ChannelStatus::Discharge ||
-                  c.status == ChannelStatus::Pause) && c.mode != k.mode) {
+                  c.status == ChannelStatus::Pause) &&
+                  (c.mode != k.mode || c.batteryType != k.program.batteryType)) {
       // Running its previous program instead of ours: stop it, and send the
       // program again through the queue (it then sees the channel running and
       // waits for the stop to settle) until max_attempts.
