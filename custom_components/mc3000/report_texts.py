@@ -200,7 +200,30 @@ TEXTS: dict[str, tuple[str, str, str]] = {
         "(senast {ma} mA).",
         "Laden: {v} bereikt na {dur}, daarna CV tot de stroom ≤ eindstroom ({end} mA) zakte (laatst {ma} mA).",
     ),
-    "done.charge": ("Charge: {v} reached.", "Laddning: {v} nådd.", "Laden: {v} bereikt."),
+    "done.charge_dv": (
+        "Charge: {mah} mAh, highest {max} V. {chem} cells are normally full when the voltage drops slightly (−dV); "
+        "{v} is only an upper limit.",
+        "Laddning: {mah} mAh, högst {max} V. {chem}-celler är normalt fulla när spänningen sjunker lite (−dV); "
+        "{v} är bara en övre gräns.",
+        "Laden: {mah} mAh, hoogste {max} V. {chem}-cellen zijn normaal vol als de spanning iets daalt (−dV); "
+        "{v} is alleen een bovengrens.",
+    ),
+    "dv.missed": (
+        "End of charge not detected: the charger had not seen the small voltage drop (−dV) of a full {chem} cell; "
+        "highest {max} V, {mah} mAh charged.",
+        "Laddningens slut inte upptäckt: laddaren hade inte sett det lilla spänningsfall (−dV) som visar att en "
+        "{chem}-cell är full; högst {max} V, {mah} mAh laddat.",
+        "Einde van het laden niet herkend: de lader had de kleine spanningsdaling (−dV) van een volle {chem}-cel nog "
+        "niet gezien; hoogste {max} V, {mah} mAh geladen.",
+    ),
+    "cap.leak_dv": (
+        "{pct}% of the rated {rated} mAh went into the cell. Possible causes: the charger missed the voltage drop "
+        "(−dV), which is easy with a low charge current or an old cell, or the cell has high self-discharge.",
+        "{pct} % av de nominella {rated} mAh gick in i cellen. Möjliga orsaker: laddaren missade spänningsfallet "
+        "(−dV), vilket lätt händer med låg laddström eller en gammal cell, eller så har cellen hög självurladdning.",
+        "Er ging {pct}% van de nominale {rated} mAh in de cel. Mogelijke oorzaken: de lader miste de spanningsdaling "
+        "(−dV), wat makkelijk gebeurt bij een lage laadstroom of een oude cel, of de cel heeft een hoge zelfontlading.",
+    ),
     "done.discharge": (
         "Discharge: to {min} V (cut-off {v}) in {dur} at {a} A on average → {mah} mAh.",
         "Urladdning: till {min} V (gräns {v}) på {dur} med i snitt {a} A → {mah} mAh.",

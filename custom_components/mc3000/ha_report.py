@@ -412,6 +412,7 @@ def compute_stats(rows, rated, outcome, rated_ir=None, cutoff_mv=None):
 
 IR_INVALID_MOHM = IR_INVALID   # 0xFFFF: the MC3000 had no IR reading
 CC_CV_MARGIN_MV = 30      # "at charge voltage" = within this of the cutoff
+DELTA_V = ("NiMH", "NiCd", "Eneloop")   # charged until −dV, not CC/CV
 
 
 def valid_ir(v):
@@ -491,7 +492,7 @@ def discharge_phase_info(p, cutoff_mv=None):
     }
 
 
-def explain_outcome(outcome, phases, params, stats, rated):
+def explain_outcome(outcome, phases, params, stats, rated, chem=None):
     """Bullet list explaining WHY the test ended like this: the criterion or
     protection that fired, with each of its conditions marked met / not met."""
     ok, no, info = "✅", "❌", "ℹ️"
@@ -507,8 +508,13 @@ def explain_outcome(outcome, phases, params, stats, rated):
     dis_mv = params.get("discharge_cutoff_mv")
     ph_name = (tr(f"phase.{last['status']}") if last["status"] in ACTIVE else last["status"]) if last else "-"
 
+    delta_v = chem in DELTA_V
+
     def add(mark, key, **values):
         out.append(f"{mark} {tr(key, **values)}")
+
+    def add_dv(mark, key, ci):
+        add(mark, key, chem=chem, max=f"{ci['max_voltage_v']:.3f}", mah=ci["capacity_mah"], v=fmt_mv(chg_mv))
 
     if outcome.startswith("FAULT: time protection"):
         dur = last["duration_s"] if last else 0
@@ -517,7 +523,9 @@ def explain_outcome(outcome, phases, params, stats, rated):
             add(ok, "time.reached", phase=ph_name, dur=hms(dur), limit=int(t_lim))
         else:
             add(ok, "time.reached_slot", phase=ph_name, dur=hms(dur), guess=round(dur / 60 / 10) * 10)
-        if last and last["status"] == "Charging":
+        if last and last["status"] == "Charging" and delta_v:
+            add_dv(no, "dv.missed", charge_phase_info(last, chg_mv))
+        elif last and last["status"] == "Charging":
             ci = charge_phase_info(last, chg_mv)
             if ci["cv_reached"]:
                 add(ok, "vchg.reached_cc", v=fmt_mv(chg_mv), dur=hms(ci["cc_duration_s"]),
@@ -546,7 +554,11 @@ def explain_outcome(outcome, phases, params, stats, rated):
         cap = num(last_row["capacity_mah"], int) if last_row else 0
         out.append(tr("cap.intro"))
         add(ok, "cap.reached", cap=cap, phase=ph_name, limit=int(cap_lim) if cap_lim else "?")
-        if last and last["status"] == "Charging":
+        if last and last["status"] == "Charging" and delta_v:
+            add_dv(no, "dv.missed", charge_phase_info(last, chg_mv))
+            if rated:
+                add(info, "cap.leak_dv", pct=f"{cap / rated * 100:.0f}", rated=rated)
+        elif last and last["status"] == "Charging":
             ci = charge_phase_info(last, chg_mv)
             if ci["cv_reached"]:
                 add(ok, "vchg.reached", v=fmt_mv(chg_mv), dur=hms(ci["cc_duration_s"]))
@@ -577,11 +589,13 @@ def explain_outcome(outcome, phases, params, stats, rated):
         dis = [p for p in phases if p["status"] == "Discharging"]
         if chg:
             ci = charge_phase_info(chg[-1], chg_mv)
-            if ci["cv_reached"]:
+            if delta_v:
+                add_dv(ok, "done.charge_dv", ci)
+            elif ci["cv_reached"]:
                 add(ok, "done.charge_cv", v=fmt_mv(chg_mv), dur=hms(ci["cc_duration_s"]),
                     end=int(end_ma) if end_ma else "?", ma=f"{ci['last_current_a'] * 1000:.0f}")
             else:
-                add(ok, "done.charge", v=fmt_mv(chg_mv))
+                add(info, "vchg.missed", max=f"{ci['max_voltage_v']:.3f}", v=fmt_mv(chg_mv))
         if dis:
             di = discharge_phase_info(dis[-1], dis_mv)
             reached = dis_mv and di["min_voltage_v"] * 1000 <= dis_mv + FULL_DISCHARGE_MARGIN_MV
@@ -960,7 +974,7 @@ def delete_report(gh_token, tag):
         log(f"page rebuild: {result or 'still running'} - it will show up with the next sync")
 
 
-ANALYSIS_VERSION = 3
+ANALYSIS_VERSION = 4
 
 
 def up_to_date(d):
@@ -1011,7 +1025,10 @@ def build_report(ha_url, ha_token, channel, start, end, battery, rated, rated_ir
     cutoff = params["discharge_cutoff_mv"]
     stats = compute_stats(rows, rated, outcome, rated_ir, int(cutoff) if cutoff else None)
     phases = split_phases(rows)
-    explanation = explain_outcome(outcome, phases, params, stats, rated)
+    if cell and not cell.get("chem"):
+        # Not in reports of older versions, nor given by lookup_cell()
+        cell = {**cell, "chem": type_defaults(ha_url, ha_token, cell).get("chem")}
+    explanation = explain_outcome(outcome, phases, params, stats, rated, (cell or {}).get("chem"))
     extra = extra or {}
     code, hint, reasons = battery_verdict(stats, phases, params, rated, rated_ir, outcome, extra)
     verdict = report_texts.verdict(LANGUAGE, code, hint)

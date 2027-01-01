@@ -104,24 +104,25 @@ EXTRA = {"ir": 52, "v_vol": 4195, "v_rust": 4050, "v_leeg": 3100, "sd0": 3700, "
          "log": "laden1 01-01 10:00 → FOUT time protection → opslag 01-01 12:00"}  # fmt: skip
 
 
-def make(tmp_path, language: str, outcome: str, charge_only: bool = False) -> dict:
+def make(tmp_path, language: str, outcome: str, charge_only: bool = False, chem: str = "") -> dict:
     """One report in a language."""
     start = datetime(2026, 11, 1, 10).astimezone()
     ha_report.configure(str(tmp_path), Source(start, charge_only), lambda _: None, language)
     return ha_report.build_report(
         "", None, 1, start, start + timedelta(hours=9), "Cell", 2800, 20, "laden", outcome, extra=EXTRA,
         note=ha_report.tr("rebuilt", stamp="x"),
-        cell={"id": "c1", "type_name": "P28A", "print": "#3", "note": "", "color": "#123456"},
+        cell={"id": "c1", "type_name": "P28A", "print": "#3", "note": "", "color": "#123456", "chem": chem},
     )  # fmt: skip
 
 
+@pytest.mark.parametrize("chem", ["LiIon", "NiMH"])
 @pytest.mark.parametrize("charge_only", [True, False])
 @pytest.mark.parametrize("outcome", OUTCOMES)
-def test_no_dutch_left(tmp_path, outcome, charge_only) -> None:
+def test_no_dutch_left(tmp_path, outcome, charge_only, chem) -> None:
     """Every kind of end, in full text and chart; the same verdict in each language."""
     codes = set()
     for language in report_texts.LANGUAGES:
-        rep = make(tmp_path, language, outcome, charge_only)
+        rep = make(tmp_path, language, outcome, charge_only, chem)
         data = rep["data"]
         codes.add((data["verdict_code"], data["verdict_hint"]))
         assert (data["language"], data["program_key"]) == (language, "laden")
@@ -130,6 +131,29 @@ def test_no_dutch_left(tmp_path, outcome, charge_only) -> None:
         found = [word for word in DUTCH if word in texts]
         assert bool(found) == (language == "nl"), found
     assert len(codes) == 1
+
+
+@pytest.mark.parametrize(
+    ("outcome", "text"),
+    [("Done", "4.20 V is only an upper limit"), ("FAULT: time protection", "End of charge not detected"),
+     ("FAULT: capacity protection", "missed the voltage drop")],
+)  # fmt: skip
+def test_nimh_has_no_cv_phase(tmp_path, outcome, text) -> None:
+    """NiMH ends on a voltage drop: no charge voltage or end current to reach."""
+    explanation = "\n".join(make(tmp_path, "en", outcome, True, "NiMH")["data"]["explanation"])
+    assert text in explanation
+    for wrong in ("CV", "End current", "Charge voltage"):
+        assert wrong not in explanation
+    assert "CV" in "\n".join(make(tmp_path, "en", "Done", True, "LiIon")["data"]["explanation"])
+
+
+def test_done_below_charge_voltage(tmp_path) -> None:
+    """Never claim a voltage that was not measured."""
+    rows = [{"timestamp": f"2026-11-01 10:0{i}:00", "status": "Charging", "voltage_v": "3.9",
+             "current_a": "1", "capacity_mah": "10"} for i in range(3)]  # fmt: skip
+    make(tmp_path, "en", "Done")
+    found = ha_report.explain_outcome("Done", ha_report.split_phases(rows), {"charge_cutoff_mv": 4200}, {}, None)
+    assert "not reached: highest 3.900 V" in found[1]
 
 
 def test_language_change_rebuilds(tmp_path) -> None:
