@@ -47,10 +47,10 @@ wifi:
 external_components:
   - source:
       type: git
-      url: https://github.com/studiotijn/SkyRC-MC3000-HA-github
-      ref: main
+      url: https://github.com/htilly/SkyRC-MC3000-HA-github
+      ref: 813ec9572a3590f6d49df02485318ae2d135748f
     components: [mc3000]
-    refresh: 1d
+    refresh: never
 
 esp32_ble:
   enable_on_boot: true
