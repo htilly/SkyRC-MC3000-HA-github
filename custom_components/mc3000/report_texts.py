@@ -329,6 +329,14 @@ TEXTS: dict[str, tuple[str, str, str]] = {
         "Capacity protection under laddning: cellen blir inte full, stark misstanke om defekt.",
         "Capacity protection tijdens laden: cel raakt niet vol, sterk vermoeden van een defect.",
     ),
+    "r.capprot_dv": (
+        "Capacity protection during charging: the charger did not see the cell get full (−dV). It may have missed the "
+        "voltage drop; charge again with a higher current before judging the cell.",
+        "Capacity protection under laddning: laddaren såg inte att cellen blev full (−dV). Den kan ha missat "
+        "spänningsfallet; ladda igen med högre ström innan du dömer ut cellen.",
+        "Capacity protection tijdens laden: de lader zag niet dat de cel vol raakte (−dV). Mogelijk is de "
+        "spanningsdaling gemist; laad opnieuw met een hogere stroom voordat je de cel beoordeelt.",
+    ),
     "r.cv": (
         "Long CV tail ({dur}): the current drops slowly, fits ageing.",
         "Lång CV-svans ({dur}): strömmen sjunker långsamt, stämmer med åldrande.",

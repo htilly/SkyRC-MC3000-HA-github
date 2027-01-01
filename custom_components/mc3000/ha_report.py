@@ -413,6 +413,10 @@ def compute_stats(rows, rated, outcome, rated_ir=None, cutoff_mv=None):
 IR_INVALID_MOHM = IR_INVALID   # 0xFFFF: the MC3000 had no IR reading
 CC_CV_MARGIN_MV = 30      # "at charge voltage" = within this of the cutoff
 DELTA_V = ("NiMH", "NiCd", "Eneloop")   # charged until −dV, not CC/CV
+# Charged/discharged mAh above this points to self-discharge. Nickel cells turn
+# part of the charge into heat when nearly full, so a healthy one needs more.
+CHARGE_RATIO = 1.15
+CHARGE_RATIO_DELTA_V = 1.4
 
 
 def valid_ir(v):
@@ -618,11 +622,12 @@ def fmt_mv(mv):
 VERDICTS = ("good", "fair", "warn", "bad")
 
 
-def battery_verdict(stats, phases, params, rated, rated_ir, outcome, extra=None):
+def battery_verdict(stats, phases, params, rated, rated_ir, outcome, extra=None, chem=None):
     """Overall state of the cell: (code, warning sign, list of reasons). The
     code is one of VERDICTS or "unk"; only "unk" can carry a warning sign."""
     reasons, score = [], 0   # score: 0 good .. higher = worse
     extra = extra or {}
+    delta_v = chem in DELTA_V
 
     def add(key, level=0, **values):
         nonlocal score
@@ -665,13 +670,16 @@ def battery_verdict(stats, phases, params, rated, rated_ir, outcome, extra=None)
     ch, dis = stats.get("charged_mah"), stats.get("discharged_mah")
     if ch and dis and stats.get("full_discharge"):
         eff = ch / dis
-        if eff > 1.15:
+        if eff > (CHARGE_RATIO_DELTA_V if delta_v else CHARGE_RATIO):
             add("r.ratio", 2, eff=f"{eff:.2f}", ch=ch, dis=dis)
 
     if outcome.startswith("FAULT: capacity protection"):
-        add("r.capprot", 3)
+        if delta_v:
+            add("r.capprot_dv", 1)   # a missed −dV is as likely as a bad cell
+        else:
+            add("r.capprot", 3)
     for p in phases:
-        if p["status"] == "Charging":
+        if p["status"] == "Charging" and not delta_v:
             ci = charge_phase_info(p, params.get("charge_cutoff_mv"))
             if ci.get("cv_duration_s", 0) > 75 * 60:
                 add("r.cv", 1, dur=hms(ci["cv_duration_s"]))
@@ -727,7 +735,10 @@ def battery_verdict(stats, phases, params, rated, rated_ir, outcome, extra=None)
 # SVG (no matplotlib in the HA container). Phase bands, protection marker.
 # ---------------------------------------------------------------------------
 
-def render_svg(rows, phases, outcome, title, params=None, color=None):
+LITHIUM_MIN_V = 3.0   # a run that stays below this is no Li-ion cell
+
+
+def render_svg(rows, phases, outcome, title, params=None, color=None, chem=None):
     W, H = 960, 400
     L, R, T, B = 64, 70, 66, 46
     pw, ph = W - L - R, H - T - B
@@ -740,7 +751,11 @@ def render_svg(rows, phases, outcome, title, params=None, color=None):
     vs = [p[1] for p in pts if p[1] > 0.5]
     vmin = min(vs) if vs else 2.5
     vmax = max(vs) if vs else 4.3
-    vmin, vmax = min(vmin, 3.0) - 0.05, max(vmax, 4.2) + 0.05
+    if vmax >= LITHIUM_MIN_V:
+        vmin, vmax = min(vmin, 3.0) - 0.05, max(vmax, 4.2) + 0.05
+    else:  # NiMH and the like: fit the measurements, but do not blow up noise
+        pad = max((vmax - vmin) * 0.08, (0.3 - (vmax - vmin)) / 2)
+        vmin, vmax = vmin - pad, vmax + pad
     imin = min(min(p[2] for p in pts), 0)
     imax = max(max(p[2] for p in pts), 0.5)
     pad = (imax - imin) * 0.08
@@ -783,7 +798,8 @@ def render_svg(rows, phases, outcome, title, params=None, color=None):
     if imin < 0 < imax:
         o.append(f'<line x1="{L}" y1="{yi(0):.1f}" x2="{L + pw}" y2="{yi(0):.1f}" stroke="#d9731a" '
                  f'stroke-width="0.8" stroke-dasharray="3 3"/>')
-    params = params or {}
+    # A cell charged until −dV has no charge voltage or end current to reach
+    params = {} if chem in DELTA_V else params or {}
     if params.get("charge_cutoff_mv") and vmin < params["charge_cutoff_mv"] / 1000 < vmax:
         yy = yv(params["charge_cutoff_mv"] / 1000)
         o.append(f'<line x1="{L}" y1="{yy:.1f}" x2="{L + pw}" y2="{yy:.1f}" stroke="#1b6fd0" stroke-width="0.8" '
@@ -974,7 +990,7 @@ def delete_report(gh_token, tag):
         log(f"page rebuild: {result or 'still running'} - it will show up with the next sync")
 
 
-ANALYSIS_VERSION = 4
+ANALYSIS_VERSION = 5
 
 
 def up_to_date(d):
@@ -1030,7 +1046,8 @@ def build_report(ha_url, ha_token, channel, start, end, battery, rated, rated_ir
         cell = {**cell, "chem": type_defaults(ha_url, ha_token, cell).get("chem")}
     explanation = explain_outcome(outcome, phases, params, stats, rated, (cell or {}).get("chem"))
     extra = extra or {}
-    code, hint, reasons = battery_verdict(stats, phases, params, rated, rated_ir, outcome, extra)
+    code, hint, reasons = battery_verdict(
+        stats, phases, params, rated, rated_ir, outcome, extra, (cell or {}).get("chem"))
     verdict = report_texts.verdict(LANGUAGE, code, hint)
     program = report_texts.program_name(LANGUAGE, program)
     if extra.get("log"):
@@ -1049,7 +1066,7 @@ def build_report(ha_url, ha_token, channel, start, end, battery, rated, rated_ir
             "metingen": {k: v for k, v in extra.items() if k not in ("notes",)} or None}
     svg = render_svg(rows, phases, outcome,
                      f"{battery} - {program} - Ch{channel} - {t_start}", params,
-                     color=(cell or {}).get("color")).encode()
+                     color=(cell or {}).get("color"), chem=(cell or {}).get("chem")).encode()
 
     fmt = lambda v: "-" if v is None else v
     pct = lambda v: "N/A" if v is None else tr("md.pct", v=v)
