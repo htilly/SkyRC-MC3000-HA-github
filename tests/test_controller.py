@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import pytest
 
+from custom_components.mc3000 import sequence as seq
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import issue_registry as ir
 from pytest_homeassistant.common import MockConfigEntry, async_mock_service
@@ -318,3 +319,66 @@ async def test_report_fails(mc) -> None:
         mc.charger.set(1, status="Done")
         await mc.charger.settle(8)
     assert "disk full" in mc.notes[0][1]
+
+
+NICKEL_QUALITY = ["laden1", "rust1", "ontladen", "rust2", "laden2", "rust3", "ir"]
+
+
+@pytest.mark.parametrize(
+    ("program", "self_discharge", "stages"),
+    [("kwaliteit", False, NICKEL_QUALITY),
+     ("kwaliteit", True, [*NICKEL_QUALITY, "zo_wacht", "zo_meet"]),
+     ("capaciteit", False, ["cd"])],
+)  # fmt: skip
+async def test_nickel_has_no_storage_step(mc, program, self_discharge, stages) -> None:
+    """Storage mode would be a break-in: the report follows the last real step."""
+    mc.entry.runtime_data.self_discharge = self_discharge
+    await mc.call("start_program", channel=2, program=program)
+    seen = []
+    for _ in range(len(stages) + 2):
+        stage = mc.stage(2)
+        if stage == "klaar":
+            break
+        seen.append(stage)
+        if stage in ("laden1", "ontladen", "laden2", "cd", "opslag"):
+            await mc.charger.settle()
+            mc.charger.set(2, status="Done", voltage="1.400")
+            await mc.charger.settle(3)
+        else:
+            await mc.charger.tick(1441 * 60)
+            await mc.charger.settle(3)
+    await mc.charger.settle(8)
+    assert seen == stages
+    assert mc.stage(2) == "klaar"
+    assert mc.reports[0]["outcome"] == "Done"
+
+
+@pytest.mark.parametrize("chem", ["NiMH", "NiCd", "Eneloop"])
+def test_nickel_capacity_protection(chem) -> None:
+    """No break-in after a capacity fault either."""
+    assert chem in seq.NO_STORAGE
+    fault = "FAULT: capacity protection"
+    test = seq.TestState(program="kwaliteit", stage="laden1")
+    assert seq.on_fault(test, fault, False, False) == seq.Finish()
+    assert seq.on_fault(test, fault, True, False) == seq.Step("zo_wacht", attempt=0)
+    test.stage, test.data = "zo_meet", {"cp": 1, "sd0": 1400}
+    assert seq.on_timer(test, 1390, 25, None, True, False) == seq.Finish()
+    # Lithium still goes to its storage voltage
+    test = seq.TestState(program="kwaliteit", stage="laden1")
+    assert seq.on_fault(test, fault, False, True) == seq.Step("opslag", attempt=0)
+
+
+async def test_nickel_restart_before_last_step(mc) -> None:
+    """A test started by an older version also ends without the storage step."""
+    await mc.call("start_program", channel=2, program="kwaliteit")
+    await mc.charger.settle()
+    chan = mc.entry.runtime_data.channels[2]
+    chan.stage = "ontladen"
+    await mc.entry.runtime_data._save()
+    await mc.restart(lambda: mc.charger.set(2, status="Discharging", voltage="1.200"))
+    await mc.charger.settle()
+    assert mc.stage(2) == "ontladen"
+    assert len(mc.charger.presses()) == 1  # the discharge is not started again
+    mc.charger.set(2, status="Done", voltage="1.000")
+    await mc.charger.settle(3)
+    assert mc.stage(2) == "rust2"

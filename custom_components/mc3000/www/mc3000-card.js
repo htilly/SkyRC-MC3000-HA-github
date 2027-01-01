@@ -34,6 +34,8 @@ const CHEMS = ["LiIon", "LiFe", "LiIon 4.35V", "LTO", "NiMH", "NiCd", "Eneloop",
 const VMAX = { LiIon: 4200, LiFe: 3600, "LiIon 4.35V": 4350, LTO: 2850, NiMH: 1650, NiCd: 1650, Eneloop: 1650, NiZn: 1900, RAM: 1650 };
 const VCUT = { LiIon: 2500, LiFe: 2500, "LiIon 4.35V": 3000, LTO: 1800, NiMH: 1000, NiCd: 1000, Eneloop: 1000, NiZn: 1200, RAM: 900 };
 const VSTO = { LiIon: 3700, LiFe: 3300, "LiIon 4.35V": 3800, LTO: 2400 };
+/* No storage voltage: the charger would run a break-in, so tests leave it out. */
+const NO_STORAGE = ["NiMH", "NiCd", "Eneloop"];
 
 /* Texts are getters so that a language change applies without reloading. */
 const program = (key, icon, best = false) => ({ key, icon, best,
@@ -105,7 +107,8 @@ function params(t, mode, factor = 1) {
 function duration(key, p) {
   if (!p) return "";
   const ch = p.cap / p.chg * 1.25 + 0.3, di = p.cap / p.dis;
-  const h = { kwaliteit: ch * 0.6 + 0.5 + di + 0.5 + ch + 0.5 + 0.1 + di * 0.5, capaciteit: ch * 0.6 + 0.2 + di + di * 0.5,
+  const sto = NO_STORAGE.includes(p.chem) ? 0 : di * 0.5;
+  const h = { kwaliteit: ch * 0.6 + 0.5 + di + 0.5 + ch + 0.5 + 0.1 + sto, capaciteit: ch * 0.6 + 0.2 + di + sto,
               laden: ch, opslag: di * 0.5, ontladen: di, cyclus: ch * 2 + di + 0.4, refresh: ch + di, ir: 0.02 }[key];
   if (h === undefined) return "";
   const txt = h < 0.1 ? "± 1 min" : `± ${h < 10 ? dec(h.toFixed(1)) : Math.round(h)} ${tr("hours")}`;
@@ -618,7 +621,7 @@ class Mc3000Card extends HTMLElement {
     if (key === "ir") { add(tr("dischargecurrent"), tr("irset")); add(tr("result"), tr("irresult")); return `<div class="kv">${kv.join("")}</div>`; }
     if (chg) { add(tr("chargecurrent"), `${(q.chg / 1000).toFixed(2)} A`); add(tr("chargevoltage"), `${(q.vmax / 1000).toFixed(2)} V`); add(tr("endcurrent"), `${q.endc} mA`); }
     if (dis) { add(tr("dischargecurrent"), `${(q.dis / 1000).toFixed(2)} A (0,2C)`); add(tr("cutoff"), `${(q.vcut / 1000).toFixed(2)} V`); }
-    if (["kwaliteit", "capaciteit", "opslag"].includes(key)) add(tr("storagevoltage"), `${(q.vsto / 1000).toFixed(2)} V`);
+    if (["kwaliteit", "capaciteit", "opslag"].includes(key) && !NO_STORAGE.includes(q.chem)) add(tr("storagevoltage"), `${(q.vsto / 1000).toFixed(2)} V`);
     add(tr("caplimit"), `${q.caplimit} mAh`); add(tr("timelimit_step"), tr("hm", { t: hm(q.tcut * 60) })); add(tr("templimit"), `${q.temp} °C`);
     return `<div class="kv">${kv.join("")}</div>`;
   }
@@ -634,7 +637,8 @@ class Mc3000Card extends HTMLElement {
       <div>${tr("elapsedstep")}</div><div>${esc(c.elapsed || "–")}</div></div>`;
     let steps = "";
     if (c.testActive) {
-      const seq = SEQ[c.prog].filter((s) => c.prog !== "kwaliteit" || this._s(SELF_DISCHARGE) === "on" || !s.startsWith("zo_"));
+      const seq = SEQ[c.prog].filter((s) => c.prog !== "kwaliteit" || this._s(SELF_DISCHARGE) === "on" || !s.startsWith("zo_"))
+        .filter((s) => s !== "opslag" || c.stage === s || !NO_STORAGE.includes(c.type?.chem));
       const cur = ["koelen", "pauze"].includes(c.stage) ? c.test.resume : c.stage;
       const idx = seq.indexOf(cur);
       steps = `<div class="sec-t">${tr("progress")}</div><div class="steps">` + seq.map((s, i) => {
@@ -849,7 +853,7 @@ class Mc3000Card extends HTMLElement {
           [tr("stage.laden2"), tr("st.charge2")],
           [tr("st.rest30"), tr("st.rest30c")],
           [tr("stage.ir"), tr("st.ir")],
-          [tr("storagevoltage"), `${(q.vsto / 1000).toFixed(2)} V`],
+          ...(NO_STORAGE.includes(q.chem) ? [] : [[tr("storagevoltage"), `${(q.vsto / 1000).toFixed(2)} V`]]),
           ...(zo ? [[tr("st.rest1h"), tr("st.rest1hd")], [tr("stage.zo_meet"), tr("st.sdd")]] : []),
           [tr("stage.rapport"), tr("st.report")],
         ];

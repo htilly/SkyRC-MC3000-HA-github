@@ -23,7 +23,7 @@ voltage, live charts and a report with a verdict for every test.
 - **Programs that know the cell.** Pick a cell, pick a program, start. Currents, voltages, end current, capacity
   and time limits follow from the cell type (charge = min(standard, 0.5C, 2 A), discharge 0.2C, end current C/20).
 - **Quality test**, fully automatic: charge → 30 min rest → capacity at 0.2C (IEC 61960 style) → 30 min rest →
-  recharge → 30 min rest → IR test at full charge → storage voltage → self-discharge over 24 h → one report.
+  recharge → 30 min rest → IR test at full charge → storage voltage (not for NiMH, NiCd, Eneloop) → self-discharge over 24 h → one report.
   Faults are handled instead of just stopping: cool down and resume with less current after a temperature fault,
   pause and resume after a time limit, no more charging after *capacity protection* (suspect cell) but still the
   self-discharge test, abort with an explanation on a short or a removed cell.

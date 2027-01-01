@@ -221,6 +221,11 @@ class Controller:
         cell = self.db.cells.get(cell_id)
         return self.db.types.get(cell.get("type")) if cell else None
 
+    def _storage(self, chan: Channel) -> bool:
+        """Whether a test of this cell ends at a storage voltage."""
+        cell_type = self.cell_type(chan.test_cell) or {}
+        return cell_type.get("chem") not in seq.NO_STORAGE
+
     def label(self, cell_id: str) -> str:
         """Name of a cell: type and print."""
         if (cell_type := self.cell_type(cell_id)) is None:
@@ -562,7 +567,12 @@ class Controller:
         await self._go(
             ch,
             seq.on_timer(
-                chan, _mv(volts), temp, self._fresh_ir(ch), self.self_discharge
+                chan,
+                _mv(volts),
+                temp,
+                self._fresh_ir(ch),
+                self.self_discharge,
+                self._storage(chan),
             ),
         )
 
@@ -742,10 +752,15 @@ class Controller:
         elif status == "Done":
             volts = self._number(ch, "voltage")
             decision = seq.on_done(
-                chan, None if volts is None else _mv(volts), self.self_discharge
+                chan,
+                None if volts is None else _mv(volts),
+                self.self_discharge,
+                self._storage(chan),
             )
         else:
-            decision = seq.on_fault(chan, status, self.self_discharge)
+            decision = seq.on_fault(
+                chan, status, self.self_discharge, self._storage(chan)
+            )
         self._commit(ch, decision)
 
     @callback
