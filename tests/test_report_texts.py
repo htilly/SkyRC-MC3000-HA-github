@@ -1,6 +1,7 @@
 """Reports in the language of Home Assistant."""
 
 from datetime import datetime, timedelta
+import re
 import string
 
 import pytest
@@ -145,6 +146,49 @@ def test_nimh_has_no_cv_phase(tmp_path, outcome, text) -> None:
     for wrong in ("CV", "End current", "Charge voltage"):
         assert wrong not in explanation
     assert "CV" in "\n".join(make(tmp_path, "en", "Done", True, "LiIon")["data"]["explanation"])
+
+
+@pytest.mark.parametrize(
+    ("chem", "verdict"), [("LiIon", ("unk", "bad")), ("NiMH", ("unk", "fair")), ("", ("unk", "bad"))]
+)
+def test_verdict_after_capacity_protection(chem, verdict) -> None:
+    """A full NiMH cell can be missed; a lithium cell that never fills is suspect."""
+    stats = {"full_discharge": False}
+    code, hint, reasons = ha_report.battery_verdict(
+        stats, [], {}, 2450, None, "FAULT: capacity protection", chem=chem
+    )
+    assert (code, hint) == verdict
+    assert any("−dV" in r for r in reasons) == (chem == "NiMH")
+
+
+@pytest.mark.parametrize(
+    ("chem", "charged", "code"),
+    [("LiIon", 2500, "warn"), ("NiMH", 2500, "good"), ("NiMH", 2900, "warn")],
+)
+def test_verdict_charge_ratio(chem, charged, code) -> None:
+    """A healthy NiMH cell needs clearly more charge than it gives back."""
+    stats = {"full_discharge": True, "soh_capacity_percent": 95, "charged_mah": charged, "discharged_mah": 2000}
+    assert ha_report.battery_verdict(stats, [], {}, 2100, None, "Done", chem=chem)[0] == code
+
+
+@pytest.mark.parametrize(
+    ("volts", "chem", "low", "high", "lines"),
+    [((1.35, 1.52, 1.45), "NiMH", 1.25, 1.65, False), ((1.45, 1.46, 1.45), "NiMH", 1.25, 1.65, False),
+     ((3.5, 4.0, 4.2), "LiIon", 2.95, 4.25, True)],
+)  # fmt: skip
+def test_chart_scale(volts, chem, low, high, lines) -> None:
+    """The voltage axis fits NiMH; lithium keeps its fixed range."""
+    rows = [{"timestamp": f"2026-11-01 10:0{i}:00", "status": "Charging", "voltage_v": str(v),
+             "current_a": "1.2"} for i, v in enumerate(volts)]  # fmt: skip
+    svg = ha_report.render_svg(
+        rows, ha_report.split_phases(rows), "Done", "t",
+        {"charge_cutoff_mv": 1650 if chem == "NiMH" else 4200, "charge_end_ma": 120}, chem=chem,
+    )  # fmt: skip
+    axis = [float(v) for v in re.findall(r'text-anchor="end" fill="#1b6fd0">([\d.]+)<', svg)]
+    assert len(axis) == 6
+    assert low <= axis[0] < min(volts) and max(volts) < axis[-1] <= high
+    assert axis[-1] - axis[0] >= 0.29
+    assert ('stroke-dasharray="6 4"' in svg) == lines
 
 
 def test_done_below_charge_voltage(tmp_path) -> None:
