@@ -41,7 +41,7 @@ class TestState:
     resume: str = ""
     factor: float = 1
     data: dict[str, int] = field(default_factory=dict)
-    notes: list[str] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)  # report_texts.note_text()
     log: list[str] = field(default_factory=list)
 
 
@@ -138,10 +138,7 @@ def on_fault(test: TestState, fault: str, self_discharge: bool) -> Step | Finish
     test.log.append(f"FOUT {fault.replace('FAULT: ', '')}")
     if "capacity protection" in fault and test.stage != "opslag":
         test.data["cp"] = 1
-        test.notes.append(
-            f"Capacity protection tijdens {test.stage}: er ging meer lading in dan "
-            "1,25x de nominale capaciteit zonder dat de cel vol raakte. Niet verder geladen."
-        )
+        test.notes.append(f"capacity:{test.stage}")
         waits = "zo_wacht" in sequence(test.program, self_discharge)
         return Step("zo_wacht" if waits else "opslag", attempt=0)
     if "temperature" in fault and test.attempt < 2:
@@ -149,10 +146,7 @@ def on_fault(test: TestState, fault: str, self_discharge: bool) -> Step | Finish
     if "time protection" in fault:
         if test.attempt < 1 and test.stage != "opslag":
             return _pause(test)
-        test.notes.append(
-            f"Tijdslimiet ook na hervatten bereikt tijdens {test.stage}, "
-            "stap als klaar beschouwd."
-        )
+        test.notes.append(f"time:{test.stage}")
         return _next(test, self_discharge)
     if ("input voltage" in fault or "MCP3424" in fault) and test.attempt < 2:
         return _pause(test)

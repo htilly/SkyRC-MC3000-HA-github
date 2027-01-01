@@ -70,8 +70,15 @@ const fmtDate = (s) => { if (!s) return ""; const d = new Date(String(s).replace
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 40) || "type";
 const newId = () => "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
 const contrast = (hex) => { const h = (hex || "#888").replace("#", ""); const r = parseInt(h.substr(0, 2), 16), g = parseInt(h.substr(2, 2), 16), b = parseInt(h.substr(4, 2), 16); return (r * 299 + g * 587 + b * 114) / 1000 > 150 ? "#111" : "#fff"; };
-const verdictClass = (v) => { v = (v || "").toLowerCase(); if (v.startsWith("goed")) return "good"; if (v.startsWith("redelijk")) return "fair"; if (v.startsWith("matig")) return "warn"; if (v.startsWith("slecht")) return "bad"; return "unk"; };
-const verdictShort = (v) => { if (!v) return "–"; const c = verdictClass(v); return c === "unk" ? v.split(" (")[0] : tr(`v.${c}`); };
+// Verdict of a report: "good", "fair", "warn", "bad" or "unk". Reports from before the
+// translation only have the Dutch text, e.g. "Onbepaald (aanwijzing: matig)".
+const OLD_VERDICTS = { goed: "good", redelijk: "fair", matig: "warn", slecht: "bad" };
+const oldVerdict = (v) => OLD_VERDICTS[/^[a-z]+/.exec(String(v || "").toLowerCase())?.[0]];
+const verdictClass = (r) => r.verdict_code || oldVerdict(r.verdict) || "unk";
+const verdictShort = (r) => (r.verdict ? tr(`v.${verdictClass(r)}`) : "–");
+const verdictLong = (r) => { const hint = r.verdict_code ? r.verdict_hint : oldVerdict(/\(aanwijzing: (.+)\)/i.exec(r.verdict || "")?.[1]); return hint ? tr("v.hint", { v: tr(`v.${hint}`).toLowerCase() }) : verdictShort(r); };
+// Program of a report in the current language; older reports only have the Dutch name.
+const reportProgram = (r) => { const key = r.program_key || /^(kwaliteit|capaciteit|laden|ontladen|opslag|cyclus|refresh)(stest)?$/i.exec(r.program || "")?.[1].toLowerCase(); return key ? tr(`p.${key}.name`) : r.program; };
 
 /** Charger values for one cell type and program (same rules as params.py). */
 function params(t, mode, factor = 1) {
@@ -385,7 +392,7 @@ class Mc3000Card extends HTMLElement {
       } else if (c.fault) {
         icon = "mdi:alert-circle"; n = tr("fault"); s = c.status.replace("FAULT: ", ""); cls = "err";
       } else if (c.status === "Done") {
-        icon = "mdi:check-circle-outline"; n = P?.name || "Klaar"; s = tr("again");
+        icon = "mdi:check-circle-outline"; n = P?.name || tr("stage.klaar"); s = tr("again");
       }
       return `<div class="pbtn ${cls}" data-act="prog" data-ch="${c.ch}"><ha-icon icon="${icon}"></ha-icon><div class="pn">${esc(n)}</div><div class="ps">${esc(s)}</div></div>`;
     };
@@ -398,7 +405,7 @@ class Mc3000Card extends HTMLElement {
         <div class="k">${tr("discharging")}</div><div class="v">${r.discharged_mah ?? "–"}${r.discharged_mah ? "" : ""}</div>
         <div class="k">IR mΩ</div><div class="v">${ir ?? "–"}</div>
         <div class="k">SOH</div><div class="v">${r.soh_percent != null ? r.soh_percent + "%" : "–"}</div>
-        <span class="chip ${verdictClass(r.verdict)}">${esc(verdictShort(r.verdict))}</span>
+        <span class="chip ${verdictClass(r)}">${esc(verdictShort(r))}</span>
       </div>`;
     };
     this._main.innerHTML = `
@@ -459,7 +466,7 @@ class Mc3000Card extends HTMLElement {
         return `<div class="item ${id === c.cellId ? "sel" : ""}" data-id="${esc(id)}">
           <span class="sw" style="background:${esc(x.color || "#888")}"></span>
           <div class="tx"><div class="t1">${esc(t.name || "?")}${x.print ? ` · ${esc(x.print)}` : ""}</div>
-          <div class="t2">${esc(x.note || "")}${last ? ` · ${esc(tr("last", { v: verdictShort(last.verdict) }))}${last.soh_percent != null ? " " + last.soh_percent + "%" : ""}` : ""}</div></div>
+          <div class="t2">${esc(x.note || "")}${last ? ` · ${esc(tr("last", { v: verdictShort(last) }))}${last.soh_percent != null ? " " + last.soh_percent + "%" : ""}` : ""}</div></div>
           ${x.fav ? `<span class="star on">★</span>` : ""}</div>`;
       }).join("");
       body.innerHTML = `
@@ -635,7 +642,7 @@ class Mc3000Card extends HTMLElement {
         let sd = "";
         if (i === idx) sd = ["koelen", "pauze"].includes(c.stage) ? `${STAGES[c.stage]} ${this._left(c)}` : this._left(c);
         return `<div class="step ${cls}"><div class="bul">${i < idx ? "✓" : ""}</div><div><div class="sn">${esc(STAGES[s])}</div>${sd ? `<div class="sd">${esc(sd)}</div>` : ""}</div></div>`;
-      }).join("") + `<div class="step"><div class="bul"></div><div><div class="sn">Rapport</div></div></div></div>`;
+      }).join("") + `<div class="step"><div class="bul"></div><div><div class="sn">${tr("stage.rapport")}</div></div></div></div>`;
       const m = c.test.data || {};
       const ml = { v_vol: [tr("m.v_vol"), "mV"], v_rust: [tr("m.v_rust"), "mV"], v_leeg: [tr("m.v_leeg"), "mV"], ir: [tr("stage.ir"), "mΩ"], sd0: [tr("m.sd0"), "mV"], sd: [tr("stage.zo_meet"), "mV"] };
       const mk = Object.keys(ml).filter((k) => m[k] !== undefined);
@@ -657,8 +664,8 @@ class Mc3000Card extends HTMLElement {
       ["SOH", v(r.soh_percent, " %")], [tr("capdis"), v(r.discharged_mah, " mAh")], [tr("rated"), v(r.rated_capacity_mah, " mAh")],
       [tr("charged"), v(r.charged_mah, " mAh")], [tr("fulldis"), r.full_discharge ? tr("yes") : tr("no")],
       [tr("irfull"), v(m.ir, " mΩ")], [tr("irmed"), v(r.resistance_median_mohm, " mΩ")], [tr("irpeak"), v(r.resistance_max_mohm, " mΩ")],
-      [tr("vafter"), v(m.v_vol, " mV")], ["Na 30 min rust", v(m.v_rust, " mV")], ["Na ontladen + rust", v(m.v_leeg, " mV")],
-      ["Zelfontlading 24 u", v(m.sd, " mV")], [tr("lowv"), v(r.discharge_min_mv, " mV")],
+      [tr("vafter"), v(m.v_vol, " mV")], [tr("m.v_rust"), v(m.v_rust, " mV")], [tr("m.v_leeg"), v(m.v_leeg, " mV")],
+      [tr("stage.zo_meet"), v(m.sd, " mV")], [tr("lowv"), v(r.discharge_min_mv, " mV")],
       [tr("tempmax"), r.temp_start_c != null ? `${r.temp_start_c} / ${r.temp_max_c} °C` : "–"], [tr("cycles"), v(r.cycles)],
     ]);
     const set = kv([
@@ -669,10 +676,10 @@ class Mc3000Card extends HTMLElement {
       [tr("templimit"), v(pm.temp_cutoff_c, " °C")], [tr("ratedir"), v(r.rated_resistance_mohm, " mΩ")],
     ]);
     const cellTxt = r.cell ? `${r.cell.type_name || ""}${r.cell.print ? " · " + r.cell.print : ""}${r.cell.note ? " · " + r.cell.note : ""}` : r.battery;
-    const others = list.filter((x) => x.tag !== r.tag).slice(0, 12).map((x) => `<div class="item" data-tag="${esc(x.tag)}"><span class="sw" style="background:${esc(x.cell?.color || "#bbb")}"></span><div class="tx"><div class="t1">${esc(fmtDate(x.end))} · ${esc(x.program)}</div><div class="t2">${esc(x.battery)} · ${x.soh_percent != null ? x.soh_percent + "%" : "–"}</div></div><span class="chip ${verdictClass(x.verdict)}">${esc(verdictShort(x.verdict))}</span></div>`).join("");
+    const others = list.filter((x) => x.tag !== r.tag).slice(0, 12).map((x) => `<div class="item" data-tag="${esc(x.tag)}"><span class="sw" style="background:${esc(x.cell?.color || "#bbb")}"></span><div class="tx"><div class="t1">${esc(fmtDate(x.end))} · ${esc(reportProgram(x))}</div><div class="t2">${esc(x.battery)} · ${x.soh_percent != null ? x.soh_percent + "%" : "–"}</div></div><span class="chip ${verdictClass(x)}">${esc(verdictShort(x))}</span></div>`).join("");
     const html = `
-      <div class="hint">${esc(cellTxt)}<br>${esc(r.program)} · ${esc(fmtDate(r.start))} – ${esc(fmtDate(r.end))} · ${esc(r.status)}</div>
-      <div style="margin:10px 0"><span class="chip ${verdictClass(r.verdict)}" style="font-size:13px;padding:4px 10px">${esc(r.verdict || "–")}</span></div>
+      <div class="hint">${esc(cellTxt)}<br>${esc(reportProgram(r))} · ${esc(fmtDate(r.start))} – ${esc(fmtDate(r.end))} · ${esc(r.status)}</div>
+      <div style="margin:10px 0"><span class="chip ${verdictClass(r)}" style="font-size:13px;padding:4px 10px">${esc(verdictLong(r))}</span></div>
       ${r.svg ? `<img class="chart" src="${esc(r.svg)}" alt="${tr("chartalt")}">` : `<div class="hint">${tr("nochart")}</div>`}
       <div class="sec-t">${tr("conclusion")}</div><ul class="rs">${(r.verdict_reasons || []).map((x) => `<li>${md(x)}</li>`).join("")}</ul>
       <div class="sec-t">${tr("measured")}</div>${meas}
@@ -707,7 +714,7 @@ class Mc3000Card extends HTMLElement {
           <div class="tx"><div class="t1">${x.print ? esc(x.print) : `<span style="color:var(--secondary-text-color)">${tr("noprint")}</span>`}</div>
           <div class="t2">${esc(x.note || tr("nonote"))}</div></div>
           ${inCh[id] ? `<span class="badge">Ch${inCh[id].join(",")}</span>` : ""}
-          ${last ? `<span class="chip ${verdictClass(last.verdict)}">${last.soh_percent != null ? last.soh_percent + "%" : esc(verdictShort(last.verdict))}</span>` : ""}
+          ${last ? `<span class="chip ${verdictClass(last)}">${last.soh_percent != null ? last.soh_percent + "%" : esc(verdictShort(last))}</span>` : ""}
         </div>`;
       }).join("");
       return `<div class="grp"><div class="grp-h">${esc(t.name)} <span class="badge">${esc(t.chem || "")} · ${esc(t.cap || "?")} mAh</span></div><div class="list">${rows}</div></div>`;
@@ -766,7 +773,7 @@ class Mc3000Card extends HTMLElement {
       <div class="foot"><button class="btn" data-a="save">${tr("save")}</button>
       ${isNew ? "" : `<button class="btn sec" data-a="split">${tr("split")}</button><button class="btn danger" data-a="del">${tr("delete")}</button>`}</div>
       ${!isNew ? `<div class="hint" style="margin-top:8px">${tr("splithint")}</div>` : ""}
-      ${reps.length ? `<div class="sec-t">${tr("cellreports")}</div><div class="list">${reps.slice(0, 10).map((r) => `<div class="item" data-tag="${esc(r.tag)}" data-ch="${r.channel}"><div class="tx"><div class="t1">${esc(fmtDate(r.end))} · Ch${r.channel} · ${esc(r.program)}</div><div class="t2">${r.discharged_mah ?? "–"} mAh · ${r.soh_percent != null ? r.soh_percent + "%" : "–"}</div></div><span class="chip ${verdictClass(r.verdict)}">${esc(verdictShort(r.verdict))}</span></div>`).join("")}</div>` : ""}`;
+      ${reps.length ? `<div class="sec-t">${tr("cellreports")}</div><div class="list">${reps.slice(0, 10).map((r) => `<div class="item" data-tag="${esc(r.tag)}" data-ch="${r.channel}"><div class="tx"><div class="t1">${esc(fmtDate(r.end))} · Ch${r.channel} · ${esc(reportProgram(r))}</div><div class="t2">${r.discharged_mah ?? "–"} mAh · ${r.soh_percent != null ? r.soh_percent + "%" : "–"}</div></div><span class="chip ${verdictClass(r)}">${esc(verdictShort(r))}</span></div>`).join("")}</div>` : ""}`;
     this._openModal(isNew ? tr("newcell") : tr("editcell"), html, (b) => {
       let color = x.color || "#0090ff";
       const picker = b.querySelector('[data-k="color"]');
@@ -837,14 +844,14 @@ class Mc3000Card extends HTMLElement {
         const st = [
           [tr("stage.laden1"), tr("ccv", { a: (q.chg / 1000).toFixed(2), v: (q.vmax / 1000).toFixed(2), e: q.endc })],
           [tr("st.rest30"), tr("st.rest30a")],
-          ["Capaciteit meten", tr("cap02", { a: (q.dis / 1000).toFixed(2), v: (q.vcut / 1000).toFixed(2) })],
+          [tr("stage.ontladen"), tr("cap02", { a: (q.dis / 1000).toFixed(2), v: (q.vcut / 1000).toFixed(2) })],
           [tr("st.rest30"), tr("st.rest30b")],
           [tr("stage.laden2"), tr("st.charge2")],
           [tr("st.rest30"), tr("st.rest30c")],
-          ["IR-test", tr("st.ir")],
+          [tr("stage.ir"), tr("st.ir")],
           [tr("storagevoltage"), `${(q.vsto / 1000).toFixed(2)} V`],
-          ...(zo ? [[tr("st.rest1h"), tr("st.rest1hd")], ["Zelfontlading 24 u", tr("st.sdd")]] : []),
-          ["Rapport", tr("st.report")],
+          ...(zo ? [[tr("st.rest1h"), tr("st.rest1hd")], [tr("stage.zo_meet"), tr("st.sdd")]] : []),
+          [tr("stage.rapport"), tr("st.report")],
         ];
         extra = `<div class="sec-t">${tr("steps")}</div><div class="steps">${st.map((s, i) => `<div class="step"><div class="bul">${i + 1}</div><div><div class="sn">${esc(s[0])}</div><div class="sd">${esc(s[1])}</div></div></div>`).join("")}</div>
           <label class="f" style="display:flex;gap:8px;align-items:center;font-size:14px;color:var(--primary-text-color)"><input type="checkbox" data-a="zo" ${zo ? "checked" : ""}>${tr("selfcheck2")}</label>

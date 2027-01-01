@@ -1,7 +1,7 @@
 /* MC3000 page in the sidebar: the views of the dashboard card plus the
  * reports table, without a dashboard to set up. */
 import "./mc3000-card.js";
-import { t as tr, setLanguage } from "./mc3000-i18n.js?v=2.0.0";
+import { t as tr, setLanguage, locale } from "./mc3000-i18n.js?v=2.0.0";
 
 const TABS = [
   ["overzicht", "mdi:battery-charging-high", "tab.overview"],
@@ -10,7 +10,7 @@ const TABS = [
   ["rapporten", "mdi:table-large", "tab.reports"],
 ];
 const CSS = `
-:host { display:flex; flex-direction:column; height:100%; background:var(--primary-background-color); color:var(--primary-text-color); }
+:host { display:flex; flex-direction:column; height:100vh; height:100dvh; background:var(--primary-background-color); color:var(--primary-text-color); }
 header { display:flex; align-items:center; gap:4px; min-height:var(--header-height,56px); padding:env(safe-area-inset-top) 8px 0; box-sizing:border-box;
   background:var(--app-header-background-color,var(--primary-color)); color:var(--app-header-text-color,#fff); border-bottom:var(--app-header-border-bottom,none); }
 nav { display:flex; flex:1; overflow-x:auto; align-self:stretch; }
@@ -65,7 +65,7 @@ class Mc3000Panel extends HTMLElement {
     this._card = null;
     if (view === "rapporten") {
       const frame = document.createElement("iframe");
-      frame.src = "/local/mc3000/rapporten-live.html";
+      frame.src = `/local/mc3000/rapporten-live.html?lang=${locale().slice(0, 2)}`;
       frame.title = tr("tab.reports");
       this._main.replaceChildren(frame);
       return;

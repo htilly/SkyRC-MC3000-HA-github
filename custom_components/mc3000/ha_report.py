@@ -52,6 +52,11 @@ from datetime import datetime, timedelta, timezone
 
 import yaml
 
+try:
+    from . import report_texts
+except ImportError:  # run as a script
+    import report_texts
+
 SETTINGS = "/config/mc3000_settings.yaml"   # github_repo: owner/name, ha_url: https://...
 
 
@@ -64,20 +69,20 @@ def _settings():
         return {}
 
 
-def _default_ha_url():
-    """ha_url from mc3000_settings.yaml, else HA's own external/internal URL."""
-    url = _settings().get("ha_url")
-    if url:
-        return url.rstrip("/")
+def _core_config():
+    """General settings of HA; stand-alone use only."""
     try:
         with open("/config/.storage/core.config", encoding="utf-8") as f:
-            data = json.load(f).get("data", {})
-        url = data.get("external_url") or data.get("internal_url")
-        if url:
-            return url.rstrip("/")
+            return json.load(f).get("data", {})
     except (FileNotFoundError, ValueError):
-        pass
-    return "http://homeassistant.local:8123"
+        return {}
+
+
+def _default_ha_url():
+    """ha_url from mc3000_settings.yaml, else HA's own external/internal URL."""
+    data = _core_config()
+    url = _settings().get("ha_url") or data.get("external_url") or data.get("internal_url")
+    return url.rstrip("/") if url else "http://homeassistant.local:8123"
 
 
 # GitHub repository that holds the measurement releases (owner/name).
@@ -94,12 +99,20 @@ LOG_PREFIX = "[mc3000_report]"
 # Home Assistant directly. None = stand-alone, use the REST API and a token.
 HA_SOURCE = None
 
+# Language of new and rebuilt reports: the one of Home Assistant.
+LANGUAGE = report_texts.short(_core_config().get("language"))
 
-def configure(config_dir, source, logger):
+
+def tr(key, **values):
+    """Report text in the current language."""
+    return report_texts.text(LANGUAGE, key, **values)
+
+
+def configure(config_dir, source, logger, language="en"):
     """Called by the integration before every run: config folder, data source,
-    log function, and fresh settings (mc3000_settings.yaml may have changed)."""
+    log function, language, and fresh settings (mc3000_settings.yaml may have changed)."""
     global SETTINGS, SECRETS, ESPHOME_SECRETS, REPO, STORAGE, HA_SOURCE
-    global LOCAL_DIR, PAGE_DST, log
+    global LOCAL_DIR, PAGE_DST, LANGUAGE, log
     SETTINGS = f"{config_dir}/mc3000_settings.yaml"
     SECRETS = f"{config_dir}/secrets.yaml"
     ESPHOME_SECRETS = f"{config_dir}/esphome/secrets.yaml"
@@ -109,6 +122,7 @@ def configure(config_dir, source, logger):
     REPO = settings.get("github_repo") or "your-github-user/your-reports-repo"
     STORAGE = (settings.get("report_storage") or ("github" if settings.get("github_repo") else "local")).lower()
     HA_SOURCE = source
+    LANGUAGE = report_texts.short(language)
     log = logger
 
 TEMP_RISE_WARN_C = 15
@@ -349,20 +363,20 @@ def compute_stats(rows, rated, outcome, rated_ir=None, cutoff_mv=None):
     t0, tmax = temps[0], max(temps)
     flags = []
     if outcome != "Done":
-        flags.append(f"test ended with: {outcome}")
+        flags.append(tr("flag.outcome", outcome=outcome))
     if tmax - t0 > TEMP_RISE_WARN_C:
-        flags.append(f"temperature rose {tmax - t0}C ({t0}C -> {tmax}C)")
+        flags.append(tr("flag.rise", rise=tmax - t0, start=t0, max=tmax))
     if tmax > TEMP_ABS_WARN_C:
-        flags.append(f"peak temperature {tmax}C exceeds {TEMP_ABS_WARN_C}C")
+        flags.append(tr("flag.peak", max=tmax, limit=TEMP_ABS_WARN_C))
     rmax = max(res) if res else None
     if ir_missing:
-        flags.append("charger gave no internal-resistance reading (65535)")
+        flags.append(tr("flag.no_ir"))
     if rmax is not None and rmax > RESISTANCE_WARN_MOHM:
-        flags.append(f"internal resistance reached {rmax} mOhm (above {RESISTANCE_WARN_MOHM})")
+        flags.append(tr("flag.ir", ir=rmax, limit=RESISTANCE_WARN_MOHM))
 
     last = rows[-1]
     if soh["soh_percent"] is not None and soh["soh_percent"] < 80:
-        flags.append(f"state of health {soh['soh_percent']}% (below 80%)")
+        flags.append(tr("flag.soh", soh=soh["soh_percent"]))
 
     return {
         "status": outcome,
@@ -392,8 +406,8 @@ def compute_stats(rows, rated, outcome, rated_ir=None, cutoff_mv=None):
 # ---------------------------------------------------------------------------
 # Analysis: phases, battery verdict, and an explanation of how the test ended
 # (which end criterion / protection fired and which conditions were or were
-# not met). Text is Dutch: these sections are read by the user, the JSON keys
-# stay English for the dashboard builder.
+# not met). The texts are in report_texts.py; the JSON keys are the same in
+# every language.
 # ---------------------------------------------------------------------------
 
 IR_INVALID_MOHM = IR_INVALID   # 0xFFFF: the MC3000 had no IR reading
@@ -491,116 +505,95 @@ def explain_outcome(outcome, phases, params, stats, rated):
     t_lim = params.get("time_cutoff_min")
     temp_lim = params.get("temp_cutoff_c")
     dis_mv = params.get("discharge_cutoff_mv")
-    phase_nl = {"Charging": "laadfase", "Discharging": "ontlaadfase", "Paused": "rustfase"}
-    ph_name = phase_nl.get(last["status"], last["status"]) if last else "-"
+    ph_name = (tr(f"phase.{last['status']}") if last["status"] in ACTIVE else last["status"]) if last else "-"
+
+    def add(mark, key, **values):
+        out.append(f"{mark} {tr(key, **values)}")
 
     if outcome.startswith("FAULT: time protection"):
         dur = last["duration_s"] if last else 0
-        out.append("**Time protection**: de lader breekt een fase af zodra de verstreken tijd de ingestelde "
-                   "tijdslimiet bereikt, terwijl het normale eindcriterium van die fase nog niet gehaald is.")
+        out.append(tr("time.intro"))
         if t_lim:
-            out.append(f"{ok} Tijdslimiet bereikt: {ph_name} duurde {hms(dur)}, limiet in het HA-programma "
-                       f"{int(t_lim)} min.")
+            add(ok, "time.reached", phase=ph_name, dur=hms(dur), limit=int(t_lim))
         else:
-            guess = round(dur / 60 / 10) * 10
-            out.append(f"{ok} Tijdslimiet bereikt: {ph_name} duurde {hms(dur)}. Het HA-programma stuurt "
-                       f"tijdslimiet 0 (uit), dus deze limiet (≈ {guess} min) kwam uit de slot-instelling "
-                       f"van de lader zelf (programma op de lader gestart, of daar ingesteld).")
+            add(ok, "time.reached_slot", phase=ph_name, dur=hms(dur), guess=round(dur / 60 / 10) * 10)
         if last and last["status"] == "Charging":
             ci = charge_phase_info(last, chg_mv)
             if ci["cv_reached"]:
-                out.append(f"{ok} Laadspanning bereikt: {fmt_mv(chg_mv)} na {hms(ci['cc_duration_s'])} "
-                           f"(CC-fase op {ci['cc_current_a']:.2f} A, {ci['cv_start_capacity_mah']} mAh geladen).")
+                add(ok, "vchg.reached_cc", v=fmt_mv(chg_mv), dur=hms(ci["cc_duration_s"]),
+                    a=f"{ci['cc_current_a']:.2f}", mah=ci["cv_start_capacity_mah"])
             else:
-                out.append(f"{no} Laadspanning niet bereikt: hoogste {ci['max_voltage_v']:.3f} V "
-                           f"(doel {fmt_mv(chg_mv)}).")
+                add(no, "vchg.missed", max=f"{ci['max_voltage_v']:.3f}", v=fmt_mv(chg_mv))
             if end_ma:
-                out.append(f"{no} Eindstroom niet bereikt: de stroom moet in de CV-fase zakken tot "
-                           f"≤ {int(end_ma)} mA, bij de afbreking was die nog "
-                           f"{ci['last_current_a'] * 1000:.0f} mA.")
+                add(no, "iend.missed_cv", end=int(end_ma), ma=f"{ci['last_current_a'] * 1000:.0f}")
             if ci["cv_reached"]:
                 cv_min = ci["cv_duration_s"] / 60
-                out.append(f"{info} CV-fase duurde {hms(ci['cv_duration_s'])}. Normaal zakt de stroom binnen "
-                           f"~30-60 min naar de eindstroom; {'een staart van ' + str(round(cv_min)) + ' min wijst op een verhoogde inwendige weerstand of veroudering' if cv_min > 75 else 'dat is niet afwijkend lang'}.")
+                if cv_min > 75:
+                    add(info, "cv.long", dur=hms(ci["cv_duration_s"]), min=round(cv_min))
+                else:
+                    add(info, "cv.normal", dur=hms(ci["cv_duration_s"]))
             if rated and ci["cc_current_a"]:
                 # CC delivers ~80-85% of the charge, CV the rest in ~1 h
                 need = rated * 0.85 / (ci["cc_current_a"] * 1000) * 3600 + 3600
-                out.append(f"{info} Verwachte laadtijd bij {ci['cc_current_a']:.2f} A voor {rated} mAh: "
-                           f"≈ {hms(need)} (CC + ~1 u CV). "
-                           + ("De limiet was dus te krap gekozen." if need > dur else
-                              "De limiet was ruim genoeg; de cel laadde trager dan verwacht."))
+                add(info, "expected.tight" if need > dur else "expected.slow",
+                    a=f"{ci['cc_current_a']:.2f}", rated=rated, need=hms(need))
         elif last and last["status"] == "Discharging":
             di = discharge_phase_info(last, dis_mv)
-            out.append(f"{no} Ontlaadgrens niet bereikt: laagste {di['min_voltage_v']:.3f} V, grens "
-                       f"{fmt_mv(dis_mv)}.")
-        out.append("**Oplossing:** zet de tijdslimiet op de lader uit of ruim (bv. 1,5× de verwachte laadtijd), "
-                   "of start het programma via HA (stuurt de limiet mee).")
+            add(no, "vdis.missed", min=f"{di['min_voltage_v']:.3f}", v=fmt_mv(dis_mv))
+        out.append(tr("time.fix"))
 
     elif outcome.startswith("FAULT: capacity protection"):
         cap = num(last_row["capacity_mah"], int) if last_row else 0
-        out.append("**Capacity protection**: de lader stopt zodra er in één fase meer mAh in/uit de cel is gegaan "
-                   "dan de ingestelde capaciteitslimiet, terwijl het eindcriterium nog niet gehaald is.")
-        out.append(f"{ok} Capaciteitslimiet bereikt: {cap} mAh in de {ph_name} "
-                   f"(limiet {int(cap_lim) if cap_lim else '?'} mAh).")
+        out.append(tr("cap.intro"))
+        add(ok, "cap.reached", cap=cap, phase=ph_name, limit=int(cap_lim) if cap_lim else "?")
         if last and last["status"] == "Charging":
             ci = charge_phase_info(last, chg_mv)
-            out.append((f"{ok} Laadspanning {fmt_mv(chg_mv)} bereikt na {hms(ci['cc_duration_s'])}."
-                        if ci["cv_reached"] else
-                        f"{no} Laadspanning niet bereikt: hoogste {ci['max_voltage_v']:.3f} V (doel {fmt_mv(chg_mv)})."))
+            if ci["cv_reached"]:
+                add(ok, "vchg.reached", v=fmt_mv(chg_mv), dur=hms(ci["cc_duration_s"]))
+            else:
+                add(no, "vchg.missed", max=f"{ci['max_voltage_v']:.3f}", v=fmt_mv(chg_mv))
             if end_ma:
-                out.append(f"{no} Eindstroom niet bereikt: nog {ci['last_current_a'] * 1000:.0f} mA "
-                           f"(moet ≤ {int(end_ma)} mA).")
+                add(no, "iend.missed", ma=f"{ci['last_current_a'] * 1000:.0f}", end=int(end_ma))
             if rated:
-                out.append(f"{info} Er ging {cap / rated * 100:.0f}% van de nominale {rated} mAh in de cel zonder dat "
-                           f"die vol raakte. Een gezonde cel neemt hooguit ~105-110% op. Dit wijst op hoge "
-                           f"zelfontlading of een interne (zachte) kortsluiting: de cel verbruikt de laadstroom zelf.")
-        out.append("**Oplossing:** niet de limiet verhogen; deze cel apart houden en na een paar dagen rust de "
-                   "spanning meten. Zakt die duidelijk, dan is de cel defect.")
+                add(info, "cap.leak", pct=f"{cap / rated * 100:.0f}", rated=rated)
+        out.append(tr("cap.fix"))
 
     elif outcome.startswith("FAULT: battery temperature too high") or outcome.startswith("FAULT: temperature too high"):
-        out.append("**Temperatuurbeveiliging**: de lader stopt zodra de gemeten temperatuur de ingestelde grens bereikt.")
-        out.append(f"{ok} Temperatuur bereikt: piek {stats['temp_max_c']} °C (grens {int(temp_lim) if temp_lim else '?'} °C), "
-                   f"start {stats['temp_start_c']} °C.")
-        out.append(f"{info} Een stijging van {stats['temp_rise_c']} °C bij deze stroom is "
-                   + ("normaal; mogelijk was de omgeving warm of de ventilator uit." if stats["temp_rise_c"] <= 12 else
-                      "veel; dat wijst op een hoge inwendige weerstand. Gebruik een lagere stroom of keur de cel af."))
+        out.append(tr("temp.intro"))
+        add(ok, "temp.reached", max=stats["temp_max_c"], limit=int(temp_lim) if temp_lim else "?",
+            start=stats["temp_start_c"])
+        add(info, "temp.rise_normal" if stats["temp_rise_c"] <= 12 else "temp.rise_high", rise=stats["temp_rise_c"])
 
     elif outcome.startswith("FAULT: connection break"):
-        out.append("**Connection break**: de lader zag de cel wegvallen (spanning ineens ~0 V).")
-        out.append(f"{info} Laatste meting: {num(last_row['voltage_v']):.3f} V. Oorzaak is meestal contact: "
-                   "cel verschoven, vuile contacten of een te korte cel. Geen oordeel over de cel zelf.")
+        out.append(tr("break.intro"))
+        add(info, "break.last", v=f"{num(last_row['voltage_v']):.3f}")
 
     elif outcome.startswith("FAULT"):
-        out.append(f"**{outcome[7:]}**: beveiliging van de lader. Controleer voeding, contacten en polariteit; "
-                   "uit de meetwaarden is hier geen specifieke oorzaak af te leiden.")
+        out.append(tr("fault.other", fault=outcome[7:]))
 
     elif outcome == "Done":
-        out.append("**Done**: het programma eindigde normaal.")
+        out.append(tr("done.intro"))
         chg = [p for p in phases if p["status"] == "Charging"]
         dis = [p for p in phases if p["status"] == "Discharging"]
         if chg:
             ci = charge_phase_info(chg[-1], chg_mv)
-            out.append(f"{ok} Laden: {fmt_mv(chg_mv)} bereikt"
-                       + (f" na {hms(ci['cc_duration_s'])}, daarna CV tot de stroom ≤ eindstroom "
-                          f"({int(end_ma) if end_ma else '?'} mA) zakte (laatst {ci['last_current_a'] * 1000:.0f} mA)."
-                          if ci["cv_reached"] else "."))
+            if ci["cv_reached"]:
+                add(ok, "done.charge_cv", v=fmt_mv(chg_mv), dur=hms(ci["cc_duration_s"]),
+                    end=int(end_ma) if end_ma else "?", ma=f"{ci['last_current_a'] * 1000:.0f}")
+            else:
+                add(ok, "done.charge", v=fmt_mv(chg_mv))
         if dis:
             di = discharge_phase_info(dis[-1], dis_mv)
             reached = dis_mv and di["min_voltage_v"] * 1000 <= dis_mv + FULL_DISCHARGE_MARGIN_MV
-            out.append(f"{ok if reached else no} Ontladen: tot {di['min_voltage_v']:.3f} V (grens {fmt_mv(dis_mv)}) "
-                       f"in {hms(di['duration_s'])} bij gem. {di['avg_current_a']:.2f} A → {di['capacity_mah']} mAh.")
+            add(ok if reached else no, "done.discharge", min=f"{di['min_voltage_v']:.3f}", v=fmt_mv(dis_mv),
+                dur=hms(di["duration_s"]), a=f"{di['avg_current_a']:.2f}", mah=di["capacity_mah"])
             if di["cv_tail_s"] and di["cv_tail_s"] > 30 * 60:
                 tail = di["cv_tail_mah"] or 0
-                out.append(f"{info} De lader hield de cel daarna nog {hms(di['cv_tail_s'])} op de ontlaadgrens met "
-                           f"een steeds kleinere stroom; dat leverde nog {tail} mAh "
-                           f"({tail / max(di['capacity_mah'], 1) * 100:.0f}% van het totaal). Oorzaak: ontlaad-eindstroom "
-                           f"{int(params.get('discharge_end_ma') or 0)} mA - de fase stopt pas als de stroom daaronder komt. "
-                           f"Zet die gelijk aan de ontlaadstroom (zoals de SkyRC-app standaard doet), dan stopt de "
-                           f"fase direct op de grens en is de capaciteit vergelijkbaar met de datasheet (die meet ook zonder staart).")
+                add(info, "done.tail", dur=hms(di["cv_tail_s"]), tail=tail,
+                    pct=f"{tail / max(di['capacity_mah'], 1) * 100:.0f}", end=int(params.get("discharge_end_ma") or 0))
 
     else:
-        out.append(f"**{outcome}**: niet door de lader zelf beëindigd (handmatig gestopt, noodstop van de ESP "
-                   f"of batterij verwijderd). Er is geen eindcriterium beoordeeld.")
+        out.append(tr("stopped", outcome=outcome))
     return out
 
 
@@ -608,119 +601,111 @@ def fmt_mv(mv):
     return f"{mv / 1000:.2f} V" if mv else "?"
 
 
+VERDICTS = ("good", "fair", "warn", "bad")
+
+
 def battery_verdict(stats, phases, params, rated, rated_ir, outcome, extra=None):
-    """Overall state of the cell: (label, list of reasons)."""
+    """Overall state of the cell: (code, warning sign, list of reasons). The
+    code is one of VERDICTS or "unk"; only "unk" can carry a warning sign."""
     reasons, score = [], 0   # score: 0 good .. higher = worse
     extra = extra or {}
+
+    def add(key, level=0, **values):
+        nonlocal score
+        reasons.append(tr(key, **values))
+        score = max(score, level)
+
     cap_pct = stats.get("soh_capacity_percent")
     if stats.get("full_discharge") and cap_pct is not None:
         if cap_pct >= 90:
-            reasons.append(f"Capaciteit {stats['discharged_mah']} mAh = {cap_pct}% van nominaal: goed.")
+            add("r.cap_good", mah=stats["discharged_mah"], pct=cap_pct)
         elif cap_pct >= 80:
-            reasons.append(f"Capaciteit {cap_pct}% van nominaal: licht verouderd, nog prima bruikbaar.")
-            score = max(score, 1)
+            add("r.cap_fair", 1, pct=cap_pct)
         elif cap_pct >= 65:
-            reasons.append(f"Capaciteit {cap_pct}% van nominaal: duidelijk verouderd (onder de 80%-grens).")
-            score = max(score, 2)
+            add("r.cap_warn", 2, pct=cap_pct)
         else:
-            reasons.append(f"Capaciteit {cap_pct}% van nominaal: sterk verouderd.")
-            score = max(score, 3)
+            add("r.cap_bad", 3, pct=cap_pct)
     elif not stats.get("full_discharge"):
-        reasons.append("Geen volledige ontlading gemeten, dus geen capaciteitsoordeel.")
+        add("r.no_discharge")
 
     ir = stats.get("resistance_median_mohm")
     if ir:
         if rated_ir:
             ratio = ir / rated_ir
-            txt = f"Inwendige weerstand {ir} mΩ (nieuw {int(rated_ir)} mΩ, {ratio:.1f}×)"
+            txt = tr("r.ir", ir=ir, new=int(rated_ir), ratio=f"{ratio:.1f}")
             if ratio <= 1.3:
-                reasons.append(txt + ": goed.")
+                add("r.good", base=txt)
             elif ratio <= 1.7:
-                reasons.append(txt + ": verhoogd.")
-                score = max(score, 1)
+                add("r.raised", 1, base=txt)
             else:
-                reasons.append(txt + ": sterk verhoogd, de cel wordt warm onder belasting.")
-                score = max(score, 2)
+                add("r.ir_high", 2, base=txt)
         else:
-            reasons.append(f"Inwendige weerstand {ir} mΩ (geen nieuwwaarde ingesteld om mee te vergelijken).")
+            add("r.ir_noref", ir=ir)
     else:
-        reasons.append("Geen geldige weerstandsmeting (lader gaf 65535 = geen meting).")
+        add("r.ir_none")
 
     rise = stats.get("temp_rise_c", 0)
     if rise > TEMP_RISE_WARN_C:
-        reasons.append(f"Temperatuurstijging {rise} °C: hoog, past bij verhoogde weerstand.")
-        score = max(score, 2)
+        add("r.temp", 2, rise=rise)
 
     ch, dis = stats.get("charged_mah"), stats.get("discharged_mah")
     if ch and dis and stats.get("full_discharge"):
         eff = ch / dis
         if eff > 1.15:
-            reasons.append(f"Laad/ontlaadverhouding {eff:.2f} ({ch}/{dis} mAh): de cel neemt meer op dan ze afgeeft, "
-                           f"wijst op zelfontlading.")
-            score = max(score, 2)
+            add("r.ratio", 2, eff=f"{eff:.2f}", ch=ch, dis=dis)
 
     if outcome.startswith("FAULT: capacity protection"):
-        reasons.append("Capacity protection tijdens laden: cel raakt niet vol, sterk vermoeden van een defect.")
-        score = max(score, 3)
+        add("r.capprot", 3)
     for p in phases:
         if p["status"] == "Charging":
             ci = charge_phase_info(p, params.get("charge_cutoff_mv"))
             if ci.get("cv_duration_s", 0) > 75 * 60:
-                reasons.append(f"Lange CV-staart ({hms(ci['cv_duration_s'])}): stroom zakt traag, past bij veroudering.")
-                score = max(score, 1)
+                add("r.cv", 1, dur=hms(ci["cv_duration_s"]))
                 break
 
     # Extra measurements of the quality test (HA-orchestrated steps).
     ir_std = extra.get("ir")
     if ir_std:
-        base = f"IR-test bij volle cel (1 A, 15 s, na 30 min rust): {ir_std} mΩ"
+        base = tr("r.irtest", ir=ir_std)
         if rated_ir:
             ratio = ir_std / rated_ir
+            base = tr("r.irtest_ratio", base=base, ratio=f"{ratio:.1f}")
             if ratio <= 1.5:
-                reasons.append(base + f" ({ratio:.1f}× datasheet): goed.")
+                add("r.good", base=base)
             elif ratio <= 2.2:
-                reasons.append(base + f" ({ratio:.1f}× datasheet): verhoogd.")
-                score = max(score, 1)
+                add("r.raised", 1, base=base)
             else:
-                reasons.append(base + f" ({ratio:.1f}× datasheet): hoog.")
-                score = max(score, 2)
+                add("r.high", 2, base=base)
         elif ir_std <= 60:
-            reasons.append(base + ": normaal voor een 18650/21700 (DC-meting).")
+            add("r.irtest_normal", base=base)
         elif ir_std <= 100:
-            reasons.append(base + ": verhoogd.")
-            score = max(score, 1)
+            add("r.raised", 1, base=base)
         else:
-            reasons.append(base + ": hoog, cel zakt onder belasting sterk in.")
-            score = max(score, 2)
+            add("r.irtest_sag", 2, base=base)
     if extra.get("v_vol") and extra.get("v_rust"):
         drop = extra["v_vol"] - extra["v_rust"]
-        txt = (f"Spanning na laden {extra['v_vol'] / 1000:.3f} V, na 30 min rust {extra['v_rust'] / 1000:.3f} V "
-               f"(−{drop} mV)")
+        txt = tr("r.rest", v1=f"{extra['v_vol'] / 1000:.3f}", v2=f"{extra['v_rust'] / 1000:.3f}", drop=drop)
         if drop > 120:
-            reasons.append(txt + ": zakt snel terug, past bij hoge weerstand of lekstroom.")
-            score = max(score, 1)
+            add("r.rest_fast", 1, base=txt)
         else:
-            reasons.append(txt + ": normaal.")
+            add("r.normal", base=txt)
     if extra.get("sd") is not None:
         sd = extra["sd"]
-        txt = f"Zelfontlading op opslagspanning: {sd} mV in 24 uur"
+        txt = tr("r.sd", sd=sd)
         if sd <= 10:
-            reasons.append(txt + ": goed.")
+            add("r.good", base=txt)
         elif sd <= 20:
-            reasons.append(txt + ": aan de hoge kant, na een maand opnieuw meten.")
-            score = max(score, 1)
+            add("r.sd_fair", 1, base=txt)
         else:
-            reasons.append(txt + ": te hoog, wijst op lekstroom in de cel (niet meer gebruiken).")
-            score = max(score, 3)
-    for n in extra.get("notes", []):
-        reasons.append(n)
+            add("r.sd_bad", 3, base=txt)
+    reasons += [report_texts.note_text(LANGUAGE, n) for n in extra.get("notes", [])]
 
-    label = ["Goed", "Redelijk", "Matig", "Slecht / afkeuren"][min(score, 3)]
+    code = VERDICTS[min(score, 3)]
     if not stats.get("full_discharge"):
         # Without a full discharge the capacity is unknown: never call it good,
         # but do pass on a warning sign if there was one.
-        label = "Onbepaald" + ("" if score == 0 else f" (aanwijzing: {label.lower()})")
-    return label, reasons
+        return "unk", code if score else None, reasons
+    return code, None, reasons
 
 
 # ---------------------------------------------------------------------------
@@ -729,8 +714,8 @@ def battery_verdict(stats, phases, params, rated, rated_ir, outcome, extra=None)
 # ---------------------------------------------------------------------------
 
 def render_svg(rows, phases, outcome, title, params=None, color=None):
-    W, H = 960, 380
-    L, R, T, B = 64, 70, 46, 46
+    W, H = 960, 400
+    L, R, T, B = 64, 70, 66, 46
     pw, ph = W - L - R, H - T - B
     t0 = _t(rows[0])
     pts = [((_t(r) - t0).total_seconds(), num(r["voltage_v"]), num(r["current_a"])) for r in rows]
@@ -788,17 +773,17 @@ def render_svg(rows, phases, outcome, title, params=None, color=None):
     if params.get("charge_cutoff_mv") and vmin < params["charge_cutoff_mv"] / 1000 < vmax:
         yy = yv(params["charge_cutoff_mv"] / 1000)
         o.append(f'<line x1="{L}" y1="{yy:.1f}" x2="{L + pw}" y2="{yy:.1f}" stroke="#1b6fd0" stroke-width="0.8" '
-                 f'stroke-dasharray="6 4"/><text x="{L + 4}" y="{yy - 4:.1f}" fill="#1b6fd0">laadspanning</text>')
+                 f'stroke-dasharray="6 4"/><text x="{L + 4}" y="{yy - 4:.1f}" fill="#1b6fd0">{tr("chart.vchg")}</text>')
     if params.get("charge_end_ma") and imin < params["charge_end_ma"] / 1000 < imax:
         yy = yi(params["charge_end_ma"] / 1000)
         o.append(f'<line x1="{L}" y1="{yy:.1f}" x2="{L + pw}" y2="{yy:.1f}" stroke="#d9731a" stroke-width="0.8" '
                  f'stroke-dasharray="6 4"/><text x="{L + pw - 4}" y="{yy - 4:.1f}" text-anchor="end" '
-                 f'fill="#d9731a">eindstroom {int(params["charge_end_ma"])} mA</text>')
+                 f'fill="#d9731a">{tr("chart.iend", ma=int(params["charge_end_ma"]))}</text>')
     o.append(f'<text x="14" y="{T + ph / 2}" fill="#1b6fd0" transform="rotate(-90 14 {T + ph / 2})" '
-             f'text-anchor="middle">Spanning (V)</text>')
+             f'text-anchor="middle">{tr("chart.v")}</text>')
     o.append(f'<text x="{W - 12}" y="{T + ph / 2}" fill="#d9731a" transform="rotate(90 {W - 12} {T + ph / 2})" '
-             f'text-anchor="middle">Stroom (A, − = ontladen)</text>')
-    o.append(f'<text x="{L + pw / 2}" y="{H - 8}" text-anchor="middle" fill="#5b6472">Tijd sinds start (u:mm)</text>')
+             f'text-anchor="middle">{tr("chart.i")}</text>')
+    o.append(f'<text x="{L + pw / 2}" y="{H - 8}" text-anchor="middle" fill="#5b6472">{tr("chart.t")}</text>')
     vline = " ".join(f"{x(s):.1f},{yv(v):.1f}" for s, v, _ in pts if v > 0.5)
     iline = " ".join(f"{x(s):.1f},{yi(a):.1f}" for s, _, a in pts)
     o.append(f'<polyline points="{iline}" fill="none" stroke="#d9731a" stroke-width="1.6"/>')
@@ -809,13 +794,17 @@ def render_svg(rows, phases, outcome, title, params=None, color=None):
         o.append(f'<line x1="{xe:.1f}" y1="{T}" x2="{xe:.1f}" y2="{T + ph}" stroke="#c23b4b" stroke-width="2"/>')
         o.append(f'<text x="{xe - 6:.1f}" y="{T + ph - 10}" text-anchor="end" fill="#c23b4b" font-weight="600">'
                  f'{escape_xml(outcome)}</text>')
-    # legend
-    lx = L + pw - 360
-    o.append(f'<rect x="{lx}" y="8" width="12" height="12" fill="#d8f0e2"/><text x="{lx + 16}" y="18" fill="#1b1f27">laden</text>'
-             f'<rect x="{lx + 60}" y="8" width="12" height="12" fill="#fbe0e2"/><text x="{lx + 76}" y="18" fill="#1b1f27">ontladen</text>'
-             f'<rect x="{lx + 135}" y="8" width="12" height="12" fill="#eceff3"/><text x="{lx + 151}" y="18" fill="#1b1f27">rust</text>'
-             f'<line x1="{lx + 195}" y1="14" x2="{lx + 215}" y2="14" stroke="#1b6fd0" stroke-width="2"/><text x="{lx + 219}" y="18" fill="#1b1f27">spanning</text>'
-             f'<line x1="{lx + 280}" y1="14" x2="{lx + 300}" y2="14" stroke="#d9731a" stroke-width="2"/><text x="{lx + 304}" y="18" fill="#1b1f27">stroom</text>')
+    # legend under the title, right-aligned: (sample, width of the sample, text)
+    items = [(f'<rect x="{{x}}" y="40" width="12" height="12" fill="{fill}"/>', 12, tr(key))
+             for fill, key in (("#d8f0e2", "chart.charge"), ("#fbe0e2", "chart.discharge"), ("#eceff3", "chart.rest"))]
+    items += [(f'<line x1="{{x}}" y1="46" x2="{{x2}}" y2="46" stroke="{stroke}" stroke-width="2"/>', 20, tr(key))
+              for stroke, key in (("#1b6fd0", "chart.voltage"), ("#d9731a", "chart.current"))]
+    widths = [w + 4 + 6.5 * len(txt) + 14 for _, w, txt in items]
+    lx = L + pw - sum(widths) + 14
+    for (sample, w, txt), width in zip(items, widths):
+        o.append(sample.format(x=f"{lx:.0f}", x2=f"{lx + w:.0f}")
+                 + f'<text x="{lx + w + 4:.0f}" y="50" fill="#1b1f27">{txt}</text>')
+        lx += width
     o.append("</svg>")
     return "\n".join(o)
 
@@ -974,6 +963,12 @@ def delete_report(gh_token, tag):
 ANALYSIS_VERSION = 3
 
 
+def up_to_date(d):
+    """Whether a stored report has the current analysis and language. Reports
+    without a language are from before the translation: Dutch."""
+    return d.get("analysis_version", 0) >= ANALYSIS_VERSION and d.get("language", "nl") == LANGUAGE
+
+
 def infer_discharge_cutoff(rows, outcome=None):
     """Cutoff a past test actually used: the lowest voltage of its last
     discharge phase, if that phase was ended by the charger itself (followed
@@ -1018,16 +1013,20 @@ def build_report(ha_url, ha_token, channel, start, end, battery, rated, rated_ir
     phases = split_phases(rows)
     explanation = explain_outcome(outcome, phases, params, stats, rated)
     extra = extra or {}
-    verdict, reasons = battery_verdict(stats, phases, params, rated, rated_ir, outcome, extra)
+    code, hint, reasons = battery_verdict(stats, phases, params, rated, rated_ir, outcome, extra)
+    verdict = report_texts.verdict(LANGUAGE, code, hint)
+    program = report_texts.program_name(LANGUAGE, program)
     if extra.get("log"):
-        explanation = explanation + [f"Verloop: {extra['log']}"]
+        explanation = explanation + [tr("log", log=report_texts.log_text(LANGUAGE, extra["log"]))]
     t_start, t_end = rows[0]["timestamp"], rows[-1]["timestamp"]
     if tag is None:
         tag = f"{t_start.replace(' ', '_').replace(':', '.')}_{sanitize(battery)}_{sanitize(program)}_Ch{channel}"
     chart_path = f"docs/reports/{tag}.svg"
     data = {"tag": tag, "battery": battery, "program": program, "channel": channel,
             "start": t_start, "end": t_end, **stats,
-            "verdict": verdict, "verdict_reasons": reasons, "explanation": explanation,
+            "language": LANGUAGE, "program_key": report_texts.program_key(program),
+            "verdict": verdict, "verdict_code": code, "verdict_hint": hint,
+            "verdict_reasons": reasons, "explanation": explanation,
             "chart": chart_path, "analysis_version": ANALYSIS_VERSION,
             "params": params, "cell": cell or None,
             "metingen": {k: v for k, v in extra.items() if k not in ("notes",)} or None}
@@ -1036,49 +1035,48 @@ def build_report(ha_url, ha_token, channel, start, end, battery, rated, rated_ir
                      color=(cell or {}).get("color")).encode()
 
     fmt = lambda v: "-" if v is None else v
-    pct = lambda v: "N/A" if v is None else f"{v}%"
-    cap_txt = f"{stats['capacity_mah']}" + ("" if stats["full_discharge"] else " (incomplete discharge)")
+    pct = lambda v: "N/A" if v is None else tr("md.pct", v=v)
+    cap_txt = f"{stats['capacity_mah']}" + ("" if stats["full_discharge"] else f" ({tr('md.incomplete')})")
     soh = pct(stats["soh_percent"])
     if not stats["full_discharge"]:
         low = stats["discharge_min_mv"]
-        soh_detail = (f"**State of Health:** N/A - no full discharge (lowest "
-                      f"{fmt(low and round(low / 1000, 3))} V, cutoff {fmt(stats['discharge_cutoff_mv'])} mV)\n\n")
+        soh_txt = tr("md.soh_none", low=fmt(low and round(low / 1000, 3)), cut=fmt(stats["discharge_cutoff_mv"]))
     else:
-        soh_detail = (
-            f"**State of Health:** {soh} = {int(SOH_W_CAPACITY*100)}% capacity "
-            f"({pct(stats['soh_capacity_percent'])}: {fmt(stats['discharged_mah'])} of {fmt(rated)} mAh) + "
-            f"{int(SOH_W_RESISTANCE*100)}% resistance "
-            f"({pct(stats['soh_resistance_percent'])}: {fmt(stats['resistance_median_mohm'])} mΩ median vs "
-            f"{fmt(rated_ir and int(rated_ir))} mΩ new, 0% at {SOH_IR_EOL_FACTOR:g}x)\n\n"
-        )
-    flags_md = "\n".join(f"- :warning: {f}" for f in stats["flags"]) or "- none"
+        soh_txt = tr("md.soh_calc", soh=soh, wc=int(SOH_W_CAPACITY * 100), cp=pct(stats["soh_capacity_percent"]),
+                    dis=fmt(stats["discharged_mah"]), rated=fmt(rated), wr=int(SOH_W_RESISTANCE * 100),
+                    rp=pct(stats["soh_resistance_percent"]), ir=fmt(stats["resistance_median_mohm"]),
+                    new=fmt(rated_ir and int(rated_ir)), eol=f"{SOH_IR_EOL_FACTOR:g}")
+    soh_detail = f"**{tr('md.soh')}:** {soh_txt}\n\n"
+    flags_md = "\n".join(f"- :warning: {f}" for f in stats["flags"]) or f"- {tr('md.none')}"
     cell_md = ""
     if cell:
-        bits = [b for b in (cell.get("type_name"), cell.get("print") and f"print \u201c{cell['print']}\u201d",
+        bits = [b for b in (cell.get("type_name"),
+                            cell.get("print") and f"{tr('md.print')} \u201c{cell['print']}\u201d",
                             cell.get("note")) if b]
-        cell_md = f"**Cel:** {' · '.join(bits)}  (kleur {cell.get('color', '-')}, id {cell.get('id')})\n\n"
+        cell_md = (f"**{tr('md.cell')}:** {' · '.join(bits)}  ({tr('md.color')} {cell.get('color', '-')}, "
+                   f"id {cell.get('id')})\n\n")
     meas_md = ""
-    labels = {"ir": ("IR-test bij volle cel", "mΩ"), "v_vol": ("Spanning direct na laden", "mV"),
-              "v_rust": ("Spanning na 30 min rust", "mV"), "v_leeg": ("Spanning 30 min na ontladen", "mV"),
-              "sd": ("Zelfontlading in 24 u", "mV"), "sd0": ("Opslagspanning start zelfontladingstest", "mV")}
-    rows_md = [f"| {labels[k][0]} | {extra[k]} {labels[k][1]} |" for k in labels if extra.get(k) is not None]
+    units = {"ir": "mΩ", "v_vol": "mV", "v_rust": "mV", "v_leeg": "mV", "sd": "mV", "sd0": "mV"}
+    rows_md = [f"| {tr(f'md.{k}')} | {extra[k]} {unit} |" for k, unit in units.items() if extra.get(k) is not None]
     if rows_md:
-        meas_md = "### Extra metingen\n\n| Meting | Waarde |\n|---|---|\n" + "\n".join(rows_md) + "\n\n"
+        meas_md = (f"### {tr('md.extra')}\n\n| {tr('md.extra_columns')} |\n|---|---|\n"
+                   + "\n".join(rows_md) + "\n\n")
     body = (
-        f"**Battery:** {battery}  **Program:** {program}  **Channel:** {channel}\n\n" + cell_md +
-        f"**Start:** {t_start}  **End:** {t_end}  **Result:** {outcome}\n\n"
-        f"| Status | SOH | Capacity (mAh) | Charged (mAh) | Discharged (mAh) | Resistance (mΩ, peak) | Temp (°C, peak) | Cycles |\n"
+        f"**{tr('md.battery')}:** {battery}  **{tr('md.program')}:** {program}  "
+        f"**{tr('md.channel')}:** {channel}\n\n" + cell_md +
+        f"**{tr('md.start')}:** {t_start}  **{tr('md.end')}:** {t_end}  **{tr('md.result')}:** {outcome}\n\n"
+        f"| {tr('md.columns')} |\n"
         f"|---|---|---|---|---|---|---|---|\n"
         f"| {outcome} | {soh} | {cap_txt} | {fmt(stats['charged_mah'])} | {fmt(stats['discharged_mah'])} | "
         f"{fmt(stats['resistance_max_mohm'])} | {stats['temp_max_c']} | {stats['cycles']} |\n\n"
         + soh_detail +
         "{CHART}"
-        f"### Conclusie: {verdict}\n\n" + "\n".join(f"- {r}" for r in reasons) + "\n\n"
-        f"### Verklaring resultaat ({outcome})\n\n" + "\n".join(f"- {r}" for r in explanation) + "\n\n"
+        f"### {tr('md.conclusion')}: {verdict}\n\n" + "\n".join(f"- {r}" for r in reasons) + "\n\n"
+        f"### {tr('md.why')} ({outcome})\n\n" + "\n".join(f"- {r}" for r in explanation) + "\n\n"
         + meas_md
         + (f"_{note}_\n\n" if note else "") +
-        f"**Flags:**\n{flags_md}\n\n"
-        f"<details><summary>Raw data (JSON, read by the dashboard)</summary>\n\n"
+        f"**{tr('md.flags')}:**\n{flags_md}\n\n"
+        f"<details><summary>{tr('md.raw')}</summary>\n\n"
         f"```json\n{json.dumps(data, indent=2)}\n```\n</details>\n"
     )
     title = tag.replace("_", " ") + (" [!]" if stats["flags"] else "")
@@ -1096,7 +1094,7 @@ def chart_markdown(gh_token, chart_path, svg, tag):
     branch = commit_repo_file(gh_token, chart_path, svg, f"Report chart {tag} [skip ci]")
     if not branch:
         return ""
-    return (f"### Spanning en stroom\n\n![Spanning en stroom](https://github.com/{REPO}/blob/{branch}/"
+    return (f"### {tr('md.chart')}\n\n![{tr('md.chart')}](https://github.com/{REPO}/blob/{branch}/"
             f"{urllib.parse.quote(chart_path)}?raw=true)\n\n")
 
 
@@ -1129,7 +1127,7 @@ def rebuild(ha_url, ha_token, gh_token, only_tag=None, force=False):
         tag = rel["tag_name"]
         if only_tag and tag != only_tag:
             continue
-        if not force and d.get("analysis_version", 0) >= ANALYSIS_VERSION:
+        if not force and up_to_date(d):
             skipped += 1
             continue
         try:
@@ -1149,9 +1147,7 @@ def rebuild(ha_url, ha_token, gh_token, only_tag=None, force=False):
                                rated, rated_ir, d.get("program", "Unknown"), d.get("status", "Done"), tag=tag,
                                overrides={"discharge_cutoff_mv": cut},
                                cell=d.get("cell"), extra=d.get("metingen"),
-                               note=f"Analyse en grafiek opnieuw opgebouwd op {stamp} uit de HA-geschiedenis; "
-                                    f"ontlaadgrens is die van de test zelf, de overige programma-instellingen in de "
-                                    f"verklaring zijn die van dat moment.")
+                               note=tr("rebuilt", stamp=stamp))
             if not rep:
                 log(f"{tag}: no history left, skipped")
                 skipped += 1
@@ -1393,7 +1389,7 @@ def write_local_index():
         from pathlib import Path
         page.REPORTS_DIR = Path(f"{LOCAL_DIR}/reports")
         html_doc = page.build_page(sorted(entries, key=lambda e: (e["start"][:16], -int(e.get("channel", 0))),
-                                          reverse=True))
+                                          reverse=True), LANGUAGE, local=True)
         with open(PAGE_DST + ".tmp", "w", encoding="utf-8") as f:
             f.write(html_doc)
         os.replace(PAGE_DST + ".tmp", PAGE_DST)
@@ -1412,7 +1408,7 @@ def save_local(rep):
         tag, n = f"{base}-{n}", n + 1
     data = dict(rep["data"], tag=tag, chart=f"reports/{tag}.svg")
     body = rep["body"].replace(rep["tag"], tag).replace(
-        "{CHART}", f"### Spanning en stroom\n\n![Spanning en stroom]({tag}.svg)\n\n")
+        "{CHART}", f"### {tr('md.chart')}\n\n![{tr('md.chart')}]({tag}.svg)\n\n")
     files = {"json": json.dumps(data, ensure_ascii=False, indent=1).encode(), "svg": rep["svg"],
              "csv": rep["csv"], "md": f"# {rep['title']}\n\n{body}".encode()}
     for ext, content in files.items():
@@ -1440,7 +1436,7 @@ def rebuild_local(ha_url, ha_token, only_tag=None, force=False):
     stamp = datetime.now().strftime("%Y-%m-%d %H:%M")
     for d in local_entries():
         tag = d["tag"]
-        if (only_tag and tag != only_tag) or (not force and d.get("analysis_version", 0) >= ANALYSIS_VERSION):
+        if (only_tag and tag != only_tag) or (not force and up_to_date(d)):
             skipped += 1
             continue
         try:
@@ -1454,7 +1450,7 @@ def rebuild_local(ha_url, ha_token, only_tag=None, force=False):
                                d.get("rated_capacity_mah") or None, d.get("rated_resistance_mohm") or None,
                                d.get("program", "Unknown"), d.get("status", "Done"), tag=tag,
                                overrides={"discharge_cutoff_mv": cut}, cell=d.get("cell"), extra=d.get("metingen"),
-                               note=f"Analyse en grafiek opnieuw opgebouwd op {stamp}.")
+                               note=tr("rebuilt", stamp=stamp))
             if not rep:
                 skipped += 1
                 continue

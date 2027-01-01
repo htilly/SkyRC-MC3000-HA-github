@@ -63,7 +63,12 @@ def _run(hass: HomeAssistant, args: list[str]) -> str | None:
     from . import ha_report  # noqa: PLC0415  (reads files while importing)
 
     with _LOCK:
-        ha_report.configure(hass.config.config_dir, HassSource(hass), _LOGGER.info)
+        ha_report.configure(
+            hass.config.config_dir,
+            HassSource(hass),
+            _LOGGER.info,
+            hass.config.language,
+        )
         try:
             return ha_report.main(args)
         except SystemExit as err:

@@ -18,7 +18,7 @@ Install the integration as described in the [main README](../README.md). Nothing
 | `mc3000.create_report` | report from the recorded history |
 | `mc3000.delete_report` | delete one report |
 | `mc3000.sync_reports` | rebuild the report list (in GitHub mode: fetch it) |
-| `mc3000.rebuild_reports` | redo analysis and chart of existing reports |
+| `mc3000.rebuild_reports` | redo analysis and chart of existing reports, in the current language |
 
 ## Entities
 
