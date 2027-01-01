@@ -46,6 +46,9 @@ The program names in actions are `kwaliteit` (quality), `capaciteit` (capacity),
 - **Capacity test**: charge and discharge, storage voltage, report.
 - The others are one run of the charger.
 
+NiMH, NiCd and Eneloop cells have no storage voltage: the charger would run a break-in instead. Their tests leave that
+step out, so the quality test ends with a charged cell and the capacity test with a discharged one.
+
 The ESP has one shared set of program settings, so channels are started one at a time. A start is only sent when the ESP
 reports back all values of the cell.
 
