@@ -7,6 +7,7 @@ Everything Home Assistant needs for the MC3000 besides the ESPHome device.
 | `packages/mc3000.yaml` | `/config/packages/mc3000.yaml` | shell commands, cell database sensor, per-channel helpers, scripts, the program-step automation |
 | `custom_templates/mc3000.jinja` | `/config/custom_templates/mc3000.jinja` | charger values for a cell + program (macro `mc3000_params`) |
 | `www/mc3000-card.js` | `/config/www/mc3000/mc3000-card.js` | dashboard card, resource `/local/mc3000/mc3000-card.js?v=<VERSION>` (module) |
+| `www/mc3000-i18n.js` | `/config/www/mc3000/mc3000-i18n.js` | card texts: English, Swedish, Dutch (follows the HA user language, or `language:` on the card) |
 | `www/rapporten-live.html` | `/config/www/mc3000/rapporten-live.html` | loader for the reports table (iframe on the Rapporten tab) |
 | `dashboard.yaml` | dashboard raw config | the dashboard tabs |
 | `../tools/ha_report.py` | `/config/py_scripts/mc3000_report.py` | reports (local in HA or GitHub releases, see `mc3000_settings.yaml.example`), `reports.json` export, cell DB backup |
