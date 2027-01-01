@@ -133,7 +133,7 @@ const nl = {
   "nocells": "Nog geen cellen.",
   "celltypes": "Celtypes · datasheet",
   "usedtypes": "Alleen types in gebruik",
-  "savehint": "Wijzigingen worden direct opgeslagen in Home Assistant (sensor.mc3000_cellen) met een backup in /config/mc3000_cellen.json. De programma's rekenen met de waarden van het celtype; print, notitie en kleur zijn per cel.",
+  "savehint": "Wijzigingen worden direct opgeslagen in Home Assistant (sensor.mc3000_cells) met een backup in /config/mc3000_cellen.json. De programma's rekenen met de waarden van het celtype; print, notitie en kleur zijn per cel.",
   "restored": "Backup teruggezet",
   "celltype": "Celtype",
   "print": "Print (exacte tekst op de cel)",
@@ -226,7 +226,11 @@ const nl = {
   "v.good": "Goed",
   "v.fair": "Redelijk",
   "v.warn": "Matig",
-  "v.bad": "Slecht"
+  "v.bad": "Slecht",
+  "tab.overview": "Overzicht",
+  "tab.cells": "Cellen",
+  "tab.programs": "Programma's",
+  "tab.reports": "Rapporten"
 };
 const en = {
   "stage.start": "Starting",
@@ -362,7 +366,7 @@ const en = {
   "nocells": "No cells yet.",
   "celltypes": "Cell types · datasheet",
   "usedtypes": "Only types in use",
-  "savehint": "Changes are saved straight to Home Assistant (sensor.mc3000_cellen) with a backup in /config/mc3000_cellen.json. Programs use the values of the cell type; print, note and colour are per cell.",
+  "savehint": "Changes are saved straight to Home Assistant (sensor.mc3000_cells) with a backup in /config/mc3000_cellen.json. Programs use the values of the cell type; print, note and colour are per cell.",
   "restored": "Backup restored",
   "celltype": "Cell type",
   "print": "Print (exact text on the cell)",
@@ -455,7 +459,11 @@ const en = {
   "v.good": "Good",
   "v.fair": "Fair",
   "v.warn": "Weak",
-  "v.bad": "Bad"
+  "v.bad": "Bad",
+  "tab.overview": "Overview",
+  "tab.cells": "Cells",
+  "tab.programs": "Programs",
+  "tab.reports": "Reports"
 };
 const sv = {
   "stage.start": "Startar",
@@ -591,7 +599,7 @@ const sv = {
   "nocells": "Inga celler än.",
   "celltypes": "Celltyper · datablad",
   "usedtypes": "Bara typer som används",
-  "savehint": "Ändringar sparas direkt i Home Assistant (sensor.mc3000_cellen) med backup i /config/mc3000_cellen.json. Programmen räknar med celltypens värden; märkning, anteckning och färg är per cell.",
+  "savehint": "Ändringar sparas direkt i Home Assistant (sensor.mc3000_cells) med backup i /config/mc3000_cellen.json. Programmen räknar med celltypens värden; märkning, anteckning och färg är per cell.",
   "restored": "Backup återställd",
   "celltype": "Celltyp",
   "print": "Märkning (exakt text på cellen)",
@@ -684,7 +692,11 @@ const sv = {
   "v.good": "Bra",
   "v.fair": "Godkänd",
   "v.warn": "Svag",
-  "v.bad": "Dålig"
+  "v.bad": "Dålig",
+  "tab.overview": "Översikt",
+  "tab.cells": "Celler",
+  "tab.programs": "Program",
+  "tab.reports": "Rapporter"
 };
 
 export const LANGUAGES = { en, sv, nl };

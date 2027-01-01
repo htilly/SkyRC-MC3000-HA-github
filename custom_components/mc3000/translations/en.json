@@ -1,0 +1,224 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "SkyRC MC3000",
+        "description": "Adds the MC3000 page to the sidebar, runs the test programs and stores the reports in Home Assistant. Choose which phones are notified when a program is finished. Without a choice, the message appears in Home Assistant.",
+        "data": {
+          "notify_entities": "Phones to notify"
+        }
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "SkyRC MC3000",
+        "description": "Adds the MC3000 page to the sidebar, runs the test programs and stores the reports in Home Assistant. Choose which phones are notified when a program is finished. Without a choice, the message appears in Home Assistant.",
+        "data": {
+          "notify_entities": "Phones to notify"
+        }
+      }
+    }
+  },
+  "services": {
+    "start_program": {
+      "name": "Start program",
+      "description": "Starts a program on a channel with the values of the chosen cell.",
+      "fields": {
+        "channel": {
+          "name": "Channel",
+          "description": "Charger slot, 1 to 4."
+        },
+        "program": {
+          "name": "Program",
+          "description": "Program to start."
+        }
+      }
+    },
+    "stop_program": {
+      "name": "Stop program",
+      "description": "Stops the channel and ends a running test without a report.",
+      "fields": {
+        "channel": {
+          "name": "Channel",
+          "description": "Charger slot, 1 to 4."
+        }
+      }
+    },
+    "choose_cell": {
+      "name": "Choose cell",
+      "description": "Sets which cell is in a slot.",
+      "fields": {
+        "channel": {
+          "name": "Channel",
+          "description": "Charger slot, 1 to 4."
+        },
+        "cell": {
+          "name": "Cell",
+          "description": "Cell ID in the database. Empty: no cell."
+        }
+      }
+    },
+    "save_cells": {
+      "name": "Save cells",
+      "description": "Replaces the whole cell database and writes a backup.",
+      "fields": {
+        "types": {
+          "name": "Cell types",
+          "description": "All cell types by ID."
+        },
+        "cells": {
+          "name": "Cells",
+          "description": "All cells by ID."
+        }
+      }
+    },
+    "create_report": {
+      "name": "Create report",
+      "description": "Creates the report of a test from the recorded history.",
+      "fields": {
+        "channel": {
+          "name": "Channel",
+          "description": "Charger slot, 1 to 4."
+        },
+        "start": {
+          "name": "Start",
+          "description": "When the test started."
+        },
+        "end": {
+          "name": "End",
+          "description": "When the test ended. Default: now."
+        },
+        "battery": {
+          "name": "Battery",
+          "description": "Name in the report. Default: the cell in the slot."
+        },
+        "rated": {
+          "name": "Rated capacity",
+          "description": "Default: the value of the cell type."
+        },
+        "program": {
+          "name": "Program",
+          "description": "Program name in the report."
+        },
+        "outcome": {
+          "name": "Result",
+          "description": "Done, or the fault."
+        },
+        "cell": {
+          "name": "Cell",
+          "description": "Cell ID in the database. Default: the cell in the slot."
+        },
+        "extra": {
+          "name": "Extra measurements",
+          "description": "For example ir=45;v_vol=4190."
+        }
+      }
+    },
+    "delete_report": {
+      "name": "Delete report",
+      "description": "Permanently deletes one report.",
+      "fields": {
+        "tag": {
+          "name": "Report",
+          "description": "Tag of the report."
+        }
+      }
+    },
+    "sync_reports": {
+      "name": "Synchronise reports",
+      "description": "Rebuilds the list of reports for the dashboard."
+    },
+    "rebuild_reports": {
+      "name": "Rebuild reports",
+      "description": "Redoes the analysis and chart of existing reports from the recorded history.",
+      "fields": {
+        "force": {
+          "name": "All reports",
+          "description": "Also reports that are already up to date."
+        }
+      }
+    },
+    "backup_cells": {
+      "name": "Back up cells",
+      "description": "Saves the cell database to mc3000_cellen.json."
+    },
+    "restore_cells": {
+      "name": "Restore cells",
+      "description": "Restores the cell database from mc3000_cellen.json."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "cells": {
+        "name": "Cells"
+      },
+      "test": {
+        "name": "Channel {channel}",
+        "state": {
+          "idle": "Idle",
+          "enkel": "Running",
+          "laden1": "Charge (1/2)",
+          "rust1": "Rest after charge",
+          "ontladen": "Measure capacity",
+          "rust2": "Rest after discharge",
+          "laden2": "Charge (2/2)",
+          "rust3": "Rest before IR",
+          "ir": "IR test",
+          "opslag": "To storage voltage",
+          "zo_wacht": "Rest before self-discharge",
+          "zo_meet": "Self-discharge 24 h",
+          "koelen": "Cooling after fault",
+          "pauze": "Pause after fault",
+          "cd": "Charge + discharge",
+          "klaar": "Done",
+          "afgebroken": "Aborted",
+          "gestopt": "Stopped"
+        }
+      }
+    },
+    "switch": {
+      "self_discharge": {
+        "name": "Self-discharge in quality test"
+      }
+    }
+  },
+  "selector": {
+    "program": {
+      "options": {
+        "kwaliteit": "Quality test",
+        "capaciteit": "Capacity test",
+        "laden": "Charge",
+        "ontladen": "Discharge",
+        "opslag": "Storage",
+        "cyclus": "Cycle",
+        "refresh": "Refresh",
+        "ir": "IR test"
+      }
+    }
+  },
+  "exceptions": {
+    "unknown_cell": {
+      "message": "This cell is not in the cell database."
+    },
+    "no_cell": {
+      "message": "Channel {channel}: choose a cell first."
+    },
+    "not_connected": {
+      "message": "Channel {channel}: the charger is not connected."
+    },
+    "legacy_package": {
+      "message": "The old YAML package mc3000.yaml is still loaded. Remove it and restart Home Assistant before you start a program."
+    },
+    "not_loaded": {
+      "message": "The MC3000 integration is not running."
+    }
+  },
+  "issues": {
+    "legacy_package": {
+      "title": "Remove the old MC3000 package",
+      "description": "The integration now runs the test programs itself. The old package (packages/mc3000.yaml) is still loaded, and both would control the charger. Programs cannot be started until it is gone.\n\nDelete packages/mc3000.yaml and custom_templates/mc3000.jinja and restart Home Assistant. Your cells are kept."
+    }
+  }
+}

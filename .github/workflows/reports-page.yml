@@ -1,7 +1,7 @@
 name: Build measurement history dashboard
 
-# Regenerates the dashboard (tools/build_reports_page.py) from this repo's
-# Releases. Started by tools/ha_report.py (Home Assistant) after every
+# Regenerates the dashboard (build_reports_page.py) from this repo's
+# Releases. Started by the MC3000 integration (Home Assistant) after every
 # published or deleted measurement via workflow_dispatch. No release trigger:
 # a release event runs the workflow file from the release's tag commit, so
 # old tags kept running old, broken versions of this file.
@@ -26,7 +26,11 @@ jobs:
       - name: Build dashboard
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 tools/build_reports_page.py docs
+        run: |
+          for f in tools/build_reports_page.py custom_components/mc3000/build_reports_page.py; do
+            if [ -f "$f" ]; then exec python3 "$f" docs; fi
+          done
+          echo "build_reports_page.py not found" && exit 1
       - name: Commit if changed
         run: |
           git config user.name "github-actions[bot]"

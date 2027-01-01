@@ -7,7 +7,8 @@ voltage, live charts and a report with a verdict for every test.
 
 ![Dashboard on a phone: overview, live chart, report, cell database](docs/screenshots/hero.png)
 
-> The dashboard texts are in Dutch (the author's language); code, comments and this README are in English.
+> The page is in English, Swedish or Dutch and follows your Home Assistant language. The screenshots and the report
+> texts are in Dutch.
 
 ## What you get
 
@@ -43,16 +44,15 @@ voltage, live charts and a report with a verdict for every test.
 
 ```
  SkyRC MC3000  ──BLE──  ESP32-C6 (ESPHome, esphome/)  ──API──  Home Assistant
-                                                                 ├─ ha/packages/mc3000.yaml   helpers, scripts, test sequencer
-                                                                 ├─ ha/custom_templates/      charger values per cell + program
-                                                                 ├─ ha/www/mc3000-card.js     the dashboard card
-                                                                 └─ tools/ha_report.py        reports -> HA (local) or GitHub releases
+                                                                 └─ custom_components/mc3000  integration: page in the sidebar,
+                                                                    cells, test programs, reports, notifications
 ```
 
 - `firmware/` – standalone PlatformIO firmware used to reverse-engineer and verify the BLE protocol (serial console).
 - `esphome/` – the ESPHome external component (`components/mc3000`) and device config.
-- `ha/` – everything Home Assistant needs, see [ha/README.md](ha/README.md).
-- `tools/` – report generator (`ha_report.py`), reports overview page (`build_reports_page.py`).
+- `custom_components/mc3000/` – the Home Assistant integration: page and card, cell database, test programs, reports.
+- `ha/` – optional: example dashboard and GitHub report settings, see [ha/README.md](ha/README.md).
+- `tools/` – stand-alone helpers from before the integration.
 - `docs/PROTOCOL.md` – the MC3000 BLE protocol as used here.
 
 ## Installation
@@ -69,44 +69,66 @@ You need an ESP32 with Bluetooth LE (developed on an ESP32-C6 DevKitC-1) within 
 
 The ESP keeps a temperature emergency stop (default 47 °C) independent of HA.
 
-### 2. Home Assistant
+### 2. Home Assistant integration
 
-1. Copy the files:
+Needs Home Assistant 2026.11 or later, where the Marketplace (the successor of HACS) is built in.
 
-   | From | To |
-   |---|---|
-   | `ha/packages/mc3000.yaml` | `/config/packages/mc3000.yaml` (packages must be enabled) |
-   | `ha/custom_templates/mc3000.jinja` | `/config/custom_templates/mc3000.jinja` |
-   | `ha/www/mc3000-card.js`, `ha/www/mc3000-i18n.js`, `ha/www/rapporten-live.html` | `/config/www/mc3000/` |
-   | `tools/ha_report.py` | `/config/py_scripts/mc3000_report.py` |
-   | `tools/build_reports_page.py` | `/config/py_scripts/build_reports_page.py` |
+[![Open this repository in the Marketplace.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=htilly&repository=SkyRC-MC3000-HA-github&category=integration)
+[![Add the integration.](https://my.home-assistant.io/badges/config_flow_start.svg)](https://my.home-assistant.io/redirect/config_flow_start/?domain=mc3000)
 
-2. In the package, change `notify.notify` to your phone (`notify.mobile_app_…`).
-3. Add the dashboard resource `/local/mc3000/mc3000-card.js?v=1` (JavaScript module) and create a dashboard from
-   [ha/dashboard.yaml](ha/dashboard.yaml).
-4. Restart Home Assistant, then open the **Cellen** tab and add your cell types and cells.
+1. Open the repository in the Marketplace with the first button and select **Install**. It is not in the catalog, so
+   the Marketplace asks you to connect GitHub first.
+2. Add the integration with the second button and choose the phones to notify when a program is finished. You can change
+   them later under Settings → Devices & services → SkyRC MC3000 → Configure. Without a phone, messages appear in
+   Home Assistant.
 
-### 3. Choose where reports are stored
+3. Open **MC3000** in the sidebar, add your cell types and cells on the **Cells** tab, and start a program from
+   **Overview**.
 
-Every finished test produces a report: chart, measured and set values, verdict and explanation. Pick the storage
-in `/config/mc3000_settings.yaml` (copy [ha/mc3000_settings.yaml.example](ha/mc3000_settings.yaml.example)):
+The first installation needs no restart, an update does. There are no files to copy and no access token to create.
+To show the card in a dashboard of your own as well, see [ha/README.md](ha/README.md).
+
+### 3. Where reports are stored (optional)
+
+Every program started from Home Assistant produces a report, except the IR test and a program you stop yourself: chart, measured and set values, verdict and explanation.
+They are stored in Home Assistant unless you choose GitHub in `/config/mc3000_settings.yaml` (copy
+[ha/mc3000_settings.yaml.example](ha/mc3000_settings.yaml.example)):
 
 | `report_storage` | Where | Needs |
 |---|---|---|
-| `local` (default) | Home Assistant itself, `/config/www/mc3000/reports/` (`.json`, `.svg`, `.csv`, `.md` per test); the Rapporten tab and the report pop-ups read them there | nothing extra |
-| `github` | one GitHub release per test in `github_repo` (public or private), plus an overview page built by a workflow | `mc3000_github_token` in `/config/secrets.yaml`, and `.github/workflows/reports-page.yml` + `tools/build_reports_page.py` in that repository |
-
-Both need `mc3000_ha_token` (a long-lived access token) in `/config/secrets.yaml`, because the script reads the
-measurements from HA's history. Copy `tools/build_reports_page.py` to `/config/py_scripts/` as well: in local mode it
-builds the reports table.
+| `local` (default) | `/config/www/mc3000/reports/` (`.json`, `.svg`, `.csv`, `.md` per test) | nothing extra |
+| `github` | one GitHub release per test in `github_repo` (public or private), plus an overview page built by a workflow | `mc3000_github_token` in `/config/secrets.yaml`, and in that repository `.github/workflows/reports-page.yml` and `custom_components/mc3000/build_reports_page.py` (copied to `tools/`) |
 
 Files under `/config/www` are served at `/local/…` without login. Fine for battery measurements, but keep it in mind.
+
+### Upgrading from the manual installation
+
+The integration now runs the test programs itself. Together with the old package, two programs would control the
+charger, so nothing can be started until the package is gone. Wait until running tests are finished, then:
+
+1. Delete `/config/packages/mc3000.yaml` and `/config/custom_templates/mc3000.jinja`, and remove the dashboard resource
+   `/local/mc3000/mc3000-card.js`.
+2. Install the integration, restart Home Assistant and add the integration. Your cells are imported from
+   `/config/mc3000_cellen.json`; reports are kept. Choose again which cell is in which slot.
+
+You can also delete `mc3000-card.js` and `mc3000-i18n.js` from `/config/www/mc3000/`, the two scripts in
+`/config/py_scripts/` and `mc3000_ha_token`. Automations of your own that used the old scripts, helpers or
+`shell_command.mc3000_*` must use the actions and entities in [ha/README.md](ha/README.md).
+
+### Tests
+
+```bash
+pip install -r tests/requirements.txt && pytest -n 8
+```
+
+`tests/test_same_as_package.py` runs every step and fault on a simulated charger, both with the former YAML package
+(`tests/legacy`) and with the integration, and compares everything that is sent to the charger.
 
 ## Safety
 
 Lithium cells store a lot of energy. This project drives a real charger: test it with cells you can afford to
 lose, never leave a charging cell unattended in a place where a fire can spread, and keep the charger's own and
-the ESP's temperature limits in place. The software comes without any warranty (see [LICENSE](LICENSE)).
+the ESP's temperature limits in place. Watch the first test after an installation or update. The software comes without any warranty (see [LICENSE](LICENSE)).
 
 ## Credits
 

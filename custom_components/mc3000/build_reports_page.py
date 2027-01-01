@@ -15,7 +15,7 @@ skipped.
 
 Inside Home Assistant (the page is served from /config/www and shown in an
 iframe on the MC3000 dashboard) every row gets a delete button: it calls
-shell_command.mc3000_delete_report through the logged-in HA session, which
+mc3000.delete_report through the logged-in HA session, which
 deletes the release and rebuilds this page. On GitHub the button is hidden.
 
 Usage: python build_reports_page.py [output_dir]   (default: public/)
@@ -177,8 +177,8 @@ PAGE_TEMPLATE = """<!doctype html>
   }
   function callDelete(tag) {
     var hass = haParent();
-    if (hass) return hass.callService('shell_command', 'mc3000_delete_report', { tag: tag });
-    return fetch('/api/services/shell_command/mc3000_delete_report', {
+    if (hass) return hass.callService('mc3000', 'delete_report', { tag: tag });
+    return fetch('/api/services/mc3000/delete_report', {
       method: 'POST',
       headers: { 'Authorization': 'Bearer ' + haToken(), 'Content-Type': 'application/json' },
       body: JSON.stringify({ tag: tag })
@@ -187,7 +187,7 @@ PAGE_TEMPLATE = """<!doctype html>
   document.querySelectorAll('.del').forEach(function (btn) {
     btn.addEventListener('click', function () {
       var tag = btn.dataset.tag;
-      if (!confirm('Meting verwijderen?\\n\\n' + tag + '\\n\\nDe GitHub-release wordt definitief verwijderd.')) return;
+      if (!confirm('Meting verwijderen?\\n\\n' + tag + '\\n\\nHet rapport wordt definitief verwijderd.')) return;
       document.querySelectorAll('tr[data-tag="' + tag + '"]').forEach(function (r) { r.classList.add('deleting'); });
       toast('Verwijderen en pagina opnieuw opbouwen... (tot ~45 s)');
       callDelete(tag).then(function () {

@@ -15,17 +15,19 @@
  *
  * Texts are in mc3000-i18n.js. The language follows the Home Assistant user
  * profile; set `language: en|sv|nl` on the card to force one.
- * State lives in Home Assistant: sensor.mc3000_cellen (database, written via
- * script.mc3000_db_opslaan), input_text.mc3000_chN_* (cell, program, test
- * steps) and /local/mc3000/reports.json (exported by mc3000_report.py).
- * Program values: params() below = custom_templates/mc3000.jinja; keep in step.
+ * State lives in the mc3000 integration: sensor.mc3000_cells (database),
+ * sensor.mc3000_chN_test (cell, program, test steps) and
+ * /local/mc3000/reports.json.
+ * Program values: params() below = params.py of the integration; keep in step.
  */
 
-import { t as tr, locale, setLanguage, dec } from "./mc3000-i18n.js?v=1.1.0";
+import { t as tr, locale, setLanguage, dec } from "./mc3000-i18n.js?v=2.0.0";
 
-const VERSION = "1.1.0";
+const VERSION = "2.0.0";
 const CH = [1, 2, 3, 4];
-const DB = "sensor.mc3000_cellen";
+const DB = "sensor.mc3000_cells";
+const SELF_DISCHARGE = "switch.mc3000_self_discharge";
+const TEST = (ch) => `sensor.mc3000_ch${ch}_test`;
 const PALETTE = ["#e5484d", "#f76b15", "#ffc53d", "#46a758", "#12a594", "#0090ff",
                  "#3e63dd", "#8e4ec6", "#d6409f", "#a18072", "#8b8d98", "#f0f0f3"];
 const CHEMS = ["LiIon", "LiFe", "LiIon 4.35V", "LTO", "NiMH", "NiCd", "Eneloop", "NiZn", "RAM"];
@@ -71,7 +73,7 @@ const contrast = (hex) => { const h = (hex || "#888").replace("#", ""); const r 
 const verdictClass = (v) => { v = (v || "").toLowerCase(); if (v.startsWith("goed")) return "good"; if (v.startsWith("redelijk")) return "fair"; if (v.startsWith("matig")) return "warn"; if (v.startsWith("slecht")) return "bad"; return "unk"; };
 const verdictShort = (v) => { if (!v) return "–"; const c = verdictClass(v); return c === "unk" ? v.split(" (")[0] : tr(`v.${c}`); };
 
-/** Charger values for one cell type and program (same rules as mc3000.jinja). */
+/** Charger values for one cell type and program (same rules as params.py). */
 function params(t, mode, factor = 1) {
   if (!t) return null;
   const chem = t.chem || "LiIon";
@@ -277,20 +279,19 @@ class Mc3000Card extends HTMLElement {
   _s(id) { const s = this._st(id); return s ? s.state : undefined; }
   _e(ch, suf) { return `sensor.skyrc_mc3000_ch${ch}_${suf}`; }
   _sig() {
-    const ids = [DB, "sensor.skyrc_mc3000_input_voltage", "input_boolean.mc3000_zelfontlading"];
+    const ids = [DB, "sensor.skyrc_mc3000_input_voltage", SELF_DISCHARGE];
     if (this._view !== "overzicht") {
-      for (const c of CH) ids.push(`input_text.mc3000_ch${c}_cel`);
-      return this._view + "|" + this._repGen + "|" + ids.map((i) => { const s = this._st(i); return s ? s.state + (i === DB ? s.last_updated : "") : "-"; }).join("|");
+      for (const c of CH) ids.push(TEST(c));
+      return this._view + "|" + this._repGen + "|" + ids.map((i) => { const s = this._st(i); return s ? s.state + (i.startsWith("sensor.mc3000_") ? s.last_updated : "") : "-"; }).join("|");
     }
     for (const c of CH) {
       for (const s of ["status", "voltage", "current", "capacity", "temperature", "resistance", "led", "ir_test", "charged_capacity", "discharged_capacity"]) ids.push(this._e(c, s));
-      for (const s of ["cel", "programma", "kt", "kt_data", "batterij"]) ids.push(`input_text.mc3000_ch${c}_${s}`);
-      ids.push(`input_datetime.mc3000_ch${c}_kt_moment`, `sensor.mc3000_ch${c}_verstreken`);
+      ids.push(TEST(c));
     }
-    return this._view + "|" + ids.map((i) => { const s = this._st(i); return s ? s.state + (i === DB ? s.last_updated : "") : "-"; }).join("|");
+    return this._view + "|" + ids.map((i) => { const s = this._st(i); return s ? s.state + (i.startsWith("sensor.mc3000_") ? s.last_updated : "") : "-"; }).join("|");
   }
   _call(domain, service, data) {
-    return this._hass.callService(domain, service, data).catch((e) => this._toast(tr("failed", { e: e.message || e })));
+    return this._hass.callService(domain, service, data).catch((e) => { this._toast(tr("failed", { e: e.message || e })); return false; });
   }
   _toast(msg) {
     const t = document.createElement("div");
@@ -303,33 +304,32 @@ class Mc3000Card extends HTMLElement {
     return { types: a.types || {}, cells: a.cells || {} };
   }
   async _saveDb(types, cells) {
-    await this._call("script", "mc3000_db_opslaan", { types, cells });
+    await this._call("mc3000", "save_cells", { types, cells });
   }
 
   /* --------------------------------------------------------- channel model */
   _chan(ch) {
     const db = this._db();
-    const cellId = this._s(`input_text.mc3000_ch${ch}_cel`) || "";
+    const test = this._st(TEST(ch))?.attributes || {};
+    const cellId = test.cell || "";
     const cell = db.cells[cellId] ? { id: cellId, ...db.cells[cellId] } : null;
     const type = cell ? db.types[cell.type] : null;
     const status = this._s(this._e(ch, "status")) || "unavailable";
-    const kt = (this._s(`input_text.mc3000_ch${ch}_kt`) || "").split("|");
-    const prog = this._s(`input_text.mc3000_ch${ch}_programma`) || "";
+    const prog = test.program || "";
     const multi = ["kwaliteit", "capaciteit"].includes(prog);
-    const stage = kt[0] || "";
-    const testActive = multi && !!STAGES[stage] && !["", "klaar", "afgebroken", "gestopt", "rapport"].includes(stage);
+    const stage = this._s(TEST(ch)) || "";
+    const testActive = multi && !!STAGES[stage] && !["", "start", "klaar", "afgebroken", "gestopt", "rapport"].includes(stage);
     const running = ACTIVE_STATUS.includes(status) || testActive;
     const ir = num(this._s(this._e(ch, "resistance")));
     return {
-      ch, cellId, cell, type, status, prog, stage, kt, testActive, running,
+      ch, cellId, cell, type, status, prog, stage, test, testActive, running,
       fault: status.startsWith("FAULT"),
       v: num(this._s(this._e(ch, "voltage"))), a: num(this._s(this._e(ch, "current"))),
       mah: num(this._s(this._e(ch, "capacity"))), temp: num(this._s(this._e(ch, "temperature"))),
       ir: ir !== null && ir > 0 && ir < 65535 ? ir : null,
       led: this._s(this._e(ch, "led")) || "",
-      elapsed: this._s(`sensor.mc3000_ch${ch}_verstreken`),
-      moment: this._s(`input_datetime.mc3000_ch${ch}_kt_moment`),
-      label: this._s(`input_text.mc3000_ch${ch}_batterij`) || "",
+      elapsed: num(this._s(this._e(ch, "elapsed_time"))) !== null ? hm(num(this._s(this._e(ch, "elapsed_time")))) : "",
+      moment: test.next_step,
     };
   }
   _lastReport(ch) { return this._reports.find((r) => String(r.channel) === String(ch)); }
@@ -468,12 +468,12 @@ class Mc3000Card extends HTMLElement {
         <div class="foot"><button class="btn sec" data-a="all">${showAll ? tr("favonly") : tr("allcells")}</button>
         <button class="btn sec" data-a="none">${tr("nocell")}</button></div>`;
       body.querySelectorAll(".item").forEach((el) => el.addEventListener("click", async () => {
-        await this._call("script", "mc3000_cel_kiezen", { channel: ch, cell: el.dataset.id });
+        await this._call("mc3000", "choose_cell", { channel: ch, cell: el.dataset.id });
         this._closeModal(); this._toast(tr("cellpicked", { ch: ch }));
       }));
       body.querySelector('[data-a="all"]').addEventListener("click", () => { showAll = !showAll; draw(body); });
       body.querySelector('[data-a="none"]').addEventListener("click", async () => {
-        await this._call("script", "mc3000_cel_kiezen", { channel: ch, cell: "" }); this._closeModal();
+        await this._call("mc3000", "choose_cell", { channel: ch, cell: "" }); this._closeModal();
       });
     };
     this._openModal(tr("t_pick", { ch: ch }), "", draw);
@@ -497,7 +497,7 @@ class Mc3000Card extends HTMLElement {
         body = info;
         body.querySelector('[data-a="stop"]').addEventListener("click", async () => {
           if (!confirm(tr("confirmstop", { ch: ch }) + (c.testActive ? " " + tr("testabort") : ""))) return;
-          await this._call("script", "mc3000_programma_stop", { channel: ch }); this._toast(tr("stopped")); this._closeModal();
+          if (await this._call("mc3000", "stop_program", { channel: ch }) !== false) { this._toast(tr("stopped")); this._closeModal(); }
         });
         body.querySelector('[data-a="new"]')?.addEventListener("click", () => { clearInterval(this._chartTimer); this._chartTimer = null; c.running = false; drawList(this._modal.body, c, p); });
         return;
@@ -513,7 +513,7 @@ class Mc3000Card extends HTMLElement {
       const rows = PROGRAMS.map((P) => {
         const q = params(c.type, P.key === "ontladen" ? "ontladen" : P.key === "laden" ? "laden" : "x");
         const det = open === P.key ? `<div style="padding:4px 2px 2px"><p class="hint" style="margin:6px 0 8px">${esc(P.desc)}</p>${this._paramKv(P.key, q)}
-          ${P.key === "kwaliteit" ? `<label class="f" style="display:flex;gap:8px;align-items:center"><input type="checkbox" data-a="zo" ${this._s("input_boolean.mc3000_zelfontlading") === "on" ? "checked" : ""}>${tr("selfcheck")}</label>` : ""}
+          ${P.key === "kwaliteit" ? `<label class="f" style="display:flex;gap:8px;align-items:center"><input type="checkbox" data-a="zo" ${this._s(SELF_DISCHARGE) === "on" ? "checked" : ""}>${tr("selfcheck")}</label>` : ""}
           <div class="foot"><button class="btn" data-a="start" data-k="${P.key}">${esc(tr("startbtn", { p: P.name.toLowerCase() }))}</button></div></div>` : "";
         return `<div class="item ${open === P.key ? "sel" : ""}" data-k="${P.key}" style="flex-wrap:wrap">
           <ha-icon icon="${P.icon}"></ha-icon><div class="tx"><div class="t1">${esc(P.name)} ${P.best ? `<span class="best">${tr("recommended")}</span>` : ""}</div>
@@ -526,22 +526,22 @@ class Mc3000Card extends HTMLElement {
         open = open === el.dataset.k ? null : el.dataset.k; drawList(body, c, p);
       }));
       body.querySelector('[data-a="zo"]')?.addEventListener("change", (e) =>
-        this._call("input_boolean", e.target.checked ? "turn_on" : "turn_off", { entity_id: "input_boolean.mc3000_zelfontlading" }));
+        this._call("switch", e.target.checked ? "turn_on" : "turn_off", { entity_id: SELF_DISCHARGE }));
       body.querySelector('[data-a="start"]')?.addEventListener("click", async (e) => {
         const k = e.target.dataset.k;
         e.target.disabled = true; e.target.textContent = tr("starting");
-        await this._call("script", "mc3000_programma_start", { channel: ch, program: k });
+        if (await this._call("mc3000", "start_program", { channel: ch, program: k }) === false) { drawList(body, c, p); return; }
         this._toast(tr("started", { ch: ch, p: PROGRAMS.find((x) => x.key === k).name }));
         this._closeModal();
       });
     };
     this._openModal(tr("t_prog", { ch: ch }), "", draw, { live: () => { const b = this._modal?.body; if (b && (this._chan(ch).running || this._chan(ch).fault) && !b.querySelector("input")) draw(b); } });
   }
-  /** Start of the running program: test start (multi-step) or the channel's start helper. */
+  /** Start of the running program. */
   _runStart(ch) {
     const c = this._chan(ch);
-    if (c.testActive && parseInt(c.kt[2]) > 0) return new Date(parseInt(c.kt[2]) * 1000);
-    const ts = this._st(`input_datetime.mc3000_ch${ch}_start`)?.attributes?.timestamp;
+    const ts = c.testActive || c.stage === "enkel" ? c.test.started : null;
+    if (c.testActive && ts) return new Date(ts * 1000);
     const t = ts ? new Date(ts * 1000) : null;
     return t && Date.now() - t < 7 * 864e5 ? t : new Date(Date.now() - 6 * 3600e3);
   }
@@ -627,8 +627,8 @@ class Mc3000Card extends HTMLElement {
       <div>${tr("elapsedstep")}</div><div>${esc(c.elapsed || "–")}</div></div>`;
     let steps = "";
     if (c.testActive) {
-      const seq = SEQ[c.prog].filter((s) => c.prog !== "kwaliteit" || this._s("input_boolean.mc3000_zelfontlading") === "on" || !s.startsWith("zo_"));
-      const cur = ["koelen", "pauze"].includes(c.stage) ? c.kt[3] : c.stage;
+      const seq = SEQ[c.prog].filter((s) => c.prog !== "kwaliteit" || this._s(SELF_DISCHARGE) === "on" || !s.startsWith("zo_"));
+      const cur = ["koelen", "pauze"].includes(c.stage) ? c.test.resume : c.stage;
       const idx = seq.indexOf(cur);
       steps = `<div class="sec-t">${tr("progress")}</div><div class="steps">` + seq.map((s, i) => {
         const cls = i < idx ? "done" : i === idx ? "now" : "";
@@ -636,8 +636,7 @@ class Mc3000Card extends HTMLElement {
         if (i === idx) sd = ["koelen", "pauze"].includes(c.stage) ? `${STAGES[c.stage]} ${this._left(c)}` : this._left(c);
         return `<div class="step ${cls}"><div class="bul">${i < idx ? "✓" : ""}</div><div><div class="sn">${esc(STAGES[s])}</div>${sd ? `<div class="sd">${esc(sd)}</div>` : ""}</div></div>`;
       }).join("") + `<div class="step"><div class="bul"></div><div><div class="sn">Rapport</div></div></div></div>`;
-      const data = this._s(`input_text.mc3000_ch${c.ch}_kt_data`) || "";
-      const m = Object.fromEntries(data.split(";").filter((x) => x.includes("=") && !x.startsWith("notes")).map((x) => x.split("=")));
+      const m = c.test.data || {};
       const ml = { v_vol: [tr("m.v_vol"), "mV"], v_rust: [tr("m.v_rust"), "mV"], v_leeg: [tr("m.v_leeg"), "mV"], ir: [tr("stage.ir"), "mΩ"], sd0: [tr("m.sd0"), "mV"], sd: [tr("stage.zo_meet"), "mV"] };
       const mk = Object.keys(ml).filter((k) => m[k] !== undefined);
       if (mk.length) steps += `<div class="sec-t">${tr("sofar")}</div><div class="kv">${mk.map((k) => `<div>${ml[k][0]}</div><div>${esc(m[k])} ${ml[k][1]}</div>`).join("")}</div>`;
@@ -692,7 +691,7 @@ class Mc3000Card extends HTMLElement {
     const db = this._db();
     const ids = Object.keys(db.cells).filter((id) => this._cellFilter === "all" || db.cells[id].fav);
     const inCh = {};
-    for (const c of CH) { const id = this._s(`input_text.mc3000_ch${c}_cel`); if (id) (inCh[id] = inCh[id] || []).push(c); }
+    for (const c of CH) { const id = this._st(TEST(c))?.attributes?.cell; if (id) (inCh[id] = inCh[id] || []).push(c); }
     const byType = {};
     for (const id of ids) (byType[db.cells[id].type] = byType[db.cells[id].type] || []).push(id);
     const tkeys = Object.keys(byType).sort((a, b) => (db.types[a]?.name || a).localeCompare(db.types[b]?.name || b));
@@ -739,7 +738,7 @@ class Mc3000Card extends HTMLElement {
     M.querySelector('[data-a="newcell"]').addEventListener("click", () => this._editCell(null));
     M.querySelector('[data-a="alltypes"]')?.addEventListener("click", () => { this._showAllTypes = !this._showAllTypes; this._lastSig = ""; this._render(); });
     M.querySelector('[data-a="newtype"]').addEventListener("click", () => this._editType(null));
-    M.querySelector('[data-a="restore"]')?.addEventListener("click", async () => { await this._call("shell_command", "mc3000_db_restore", {}); this._toast(tr("restored")); });
+    M.querySelector('[data-a="restore"]')?.addEventListener("click", async () => { await this._call("mc3000", "restore_cells", {}); this._toast(tr("restored")); });
     M.querySelectorAll("[data-star]").forEach((s) => s.addEventListener("click", async (e) => {
       e.stopPropagation();
       const d = this._db(); const id = s.dataset.star;
@@ -782,7 +781,7 @@ class Mc3000Card extends HTMLElement {
       });
       b.querySelector('[data-a="split"]')?.addEventListener("click", () => { const v = read(); this._closeModal(); this._editCell(null, { ...v, print: v.print, note: v.note ? `${v.note} (${tr("splitoff")})` : tr("splitoff") }); });
       b.querySelector('[data-a="del"]')?.addEventListener("click", async () => {
-        const used = CH.filter((c) => this._s(`input_text.mc3000_ch${c}_cel`) === id);
+        const used = CH.filter((c) => this._st(TEST(c))?.attributes?.cell === id);
         if (!confirm(tr("confirmdel") + (used.length ? " " + tr("onchannel", { ch: used.join(", ") }) : "") + " " + tr("reportsstay"))) return;
         const d = this._db(); delete d.cells[id]; await this._saveDb(d.types, d.cells); this._closeModal(); this._toast(tr("deleted"));
       });
@@ -826,11 +825,11 @@ class Mc3000Card extends HTMLElement {
   _renderPrograms() {
     const db = this._db();
     const ids = Object.keys(db.cells).sort((a, b) => ((db.cells[b].fav ? 1 : 0) - (db.cells[a].fav ? 1 : 0)) || (db.types[db.cells[a].type]?.name || "").localeCompare(db.types[db.cells[b].type]?.name || ""));
-    if (!this._progCell || !db.cells[this._progCell]) this._progCell = this._s("input_text.mc3000_ch1_cel") || ids[0];
+    if (!this._progCell || !db.cells[this._progCell]) this._progCell = this._st(TEST(1))?.attributes?.cell || ids[0];
     const cell = db.cells[this._progCell];
     const t = cell ? db.types[cell.type] : null;
     const opts = ids.map((id) => { const x = db.cells[id]; return `<option value="${esc(id)}" ${id === this._progCell ? "selected" : ""}>${x.fav ? "★ " : ""}${esc(db.types[x.type]?.name || "?")}${x.print ? " · " + esc(x.print) : ""}</option>`; }).join("");
-    const zo = this._s("input_boolean.mc3000_zelfontlading") === "on";
+    const zo = this._s(SELF_DISCHARGE) === "on";
     const cards = PROGRAMS.map((P) => {
       const q = params(t, P.key === "ontladen" ? "ontladen" : P.key === "laden" ? "laden" : "x");
       let extra = "";
@@ -865,7 +864,7 @@ class Mc3000Card extends HTMLElement {
       ${cards}`;
     this._main.querySelector('[data-a="cell"]')?.addEventListener("change", (e) => { this._progCell = e.target.value; this._lastSig = ""; this._render(); });
     this._main.querySelector('[data-a="zo"]')?.addEventListener("change", (e) =>
-      this._call("input_boolean", e.target.checked ? "turn_on" : "turn_off", { entity_id: "input_boolean.mc3000_zelfontlading" }));
+      this._call("switch", e.target.checked ? "turn_on" : "turn_off", { entity_id: SELF_DISCHARGE }));
   }
 }
 

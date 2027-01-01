@@ -1,0 +1,21 @@
+{
+  "entity": {
+    "sensor": {
+      "cells": { "default": "mdi:database-outline" },
+      "test": { "default": "mdi:clipboard-text-outline" }
+    },
+    "switch": { "self_discharge": { "default": "mdi:timer-sand" } }
+  },
+  "services": {
+    "start_program": { "service": "mdi:play" },
+    "stop_program": { "service": "mdi:stop" },
+    "choose_cell": { "service": "mdi:battery-check" },
+    "save_cells": { "service": "mdi:content-save" },
+    "create_report": { "service": "mdi:file-chart" },
+    "delete_report": { "service": "mdi:delete" },
+    "sync_reports": { "service": "mdi:sync" },
+    "rebuild_reports": { "service": "mdi:refresh" },
+    "backup_cells": { "service": "mdi:database-export" },
+    "restore_cells": { "service": "mdi:database-import" }
+  }
+}

@@ -1,8 +1,8 @@
 # SkyRC MC3000 - Home Assistant package
 #
-# Dashboard "Batterijlader" (custom card /local/mc3000/mc3000-card.js) and the
-# GitHub test reports. Parts:
-#   - shell_command: report script /config/py_scripts/mc3000_report.py
+# Needs the MC3000 integration (custom_components/mc3000): it loads the
+# dashboard card and provides the actions mc3000.create_report, .notify,
+# .sync_reports and .backup_cells used below. Parts:
 #   - sensor.mc3000_cellen: the cell database (types + variants), written by
 #     the card through script.mc3000_db_opslaan, backed up to
 #     /config/mc3000_cellen.json
@@ -12,32 +12,6 @@
 #     (charge, rest, discharge, IR test, storage, self-discharge) and what to do
 #     on a fault
 # Charger program values come from custom_templates/mc3000.jinja.
-
-shell_command:
-  # Templates in shell_command run without a shell (args are shlex-split), so
-  # the quoting below is safe; the callers strip quotes from free text.
-  mc3000_report: >-
-    python3 /config/py_scripts/mc3000_report.py
-    --channel {{ channel }}
-    --start '{{ start }}'
-    --battery '{{ battery }}'
-    --rated {{ rated }}
-    --program '{{ program }}'
-    --outcome '{{ outcome }}'
-    --cell '{{ cell | default('') }}'
-    --extra '{{ extra | default('') }}'
-  # docs/index.html (GitHub overview) -> /config/www/mc3000/rapporten.html and
-  # reports.json + charts for the dashboard card
-  mc3000_sync_page: python3 /config/py_scripts/mc3000_report.py --sync-page
-  # Delete one measurement (release + tag), rebuild/re-sync the page. Only
-  # plain tag names, only releases with measurement data.
-  mc3000_delete_report: python3 /config/py_scripts/mc3000_report.py --delete '{{ tag }}'
-  # Redo analysis + chart of all reports from HA's history, in the background
-  # (no template -> shell, '&'; longer than the 60 s limit).
-  mc3000_rebuild_reports: nohup python3 /config/py_scripts/mc3000_report.py --rebuild-all > /config/mc3000_rebuild.log 2>&1 &
-  # Cell database <-> /config/mc3000_cellen.json
-  mc3000_db_backup: python3 /config/py_scripts/mc3000_report.py --backup-db
-  mc3000_db_restore: python3 /config/py_scripts/mc3000_report.py --restore-db
 
 template:
   - triggers:
@@ -180,7 +154,7 @@ script:
           types: "{{ types }}"
           cells: "{{ cells }}"
       - delay: 1
-      - action: shell_command.mc3000_db_backup
+      - action: mc3000.backup_cells
         continue_on_error: true
 
   mc3000_cel_kiezen:
@@ -613,7 +587,7 @@ script:
           entity_id: "input_text.mc3000_ch{{ ch }}_kt"
         data:
           value: "{{ eind | default('klaar', true) }}|{{ kt[1] }}|{{ kt[2] }}||{{ kt[4] }}"
-      - action: shell_command.mc3000_report
+      - action: mc3000.create_report
         continue_on_error: true
         response_variable: result
         data:
@@ -627,26 +601,26 @@ script:
           extra: >-
             {{ (states('input_text.mc3000_ch' ~ ch ~ '_kt_data') ~ ';log=' ~ states('input_text.mc3000_ch' ~ ch ~ '_kt_log'))
                | replace("'", '') }}
-      # Change to your phone, e.g. notify.mobile_app_<your_phone>
-      - action: notify.notify
+      # Goes to the phones chosen in the MC3000 integration
+      - action: mc3000.notify
         continue_on_error: true
         data:
           title: "MC3000 Ch{{ ch }}: {{ 'kwaliteitstest' if prog == 'kwaliteit' else 'capaciteitstest' }} {{ 'klaar' if uitkomst == 'Done' else 'afgebroken' }}"
           message: >-
-            {% if result is defined and result.returncode == 0 %}Rapport gepubliceerd, staat zo op het dashboard.
+            {% if result is defined and result.success %}Rapport gepubliceerd, staat zo op het dashboard.
             {% else %}Rapport publiceren mislukt, zie de melding in HA.{% endif %}
       - if:
           - condition: template
-            value_template: "{{ result is not defined or result.returncode != 0 }}"
+            value_template: "{{ result is not defined or not result.success }}"
         then:
           - action: persistent_notification.create
             data:
               notification_id: "mc3000_report_ch{{ ch }}"
               title: "MC3000 Ch{{ ch }}: rapport mislukt"
-              message: "{{ (result.stderr ~ result.stdout if result is defined else 'shell_command niet beschikbaar')[-600:] }}"
+              message: "{{ (result.error if result is defined else 'MC3000-integratie niet beschikbaar')[-600:] }}"
       - delay:
           minutes: 3
-      - action: shell_command.mc3000_sync_page
+      - action: mc3000.sync_reports
         continue_on_error: true
 
 automation:

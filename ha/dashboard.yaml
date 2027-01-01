@@ -1,6 +1,6 @@
 # Example dashboard (Settings > Dashboards > Add dashboard > New dashboard
-# from scratch > three dots > Raw configuration editor). Needs the resource
-# /local/mc3000/mc3000-card.js (type: JavaScript module).
+# from scratch > three dots > Raw configuration editor). The card itself is
+# loaded by the MC3000 integration.
 views:
   - title: Overzicht
     path: mc3000
