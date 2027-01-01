@@ -13,13 +13,17 @@
  *             cell variants (print, note, colour, favourite).
  * programmas  every program with the settings it sends for a chosen cell.
  *
+ * Texts are in mc3000-i18n.js. The language follows the Home Assistant user
+ * profile; set `language: en|sv|nl` on the card to force one.
  * State lives in Home Assistant: sensor.mc3000_cellen (database, written via
  * script.mc3000_db_opslaan), input_text.mc3000_chN_* (cell, program, test
  * steps) and /local/mc3000/reports.json (exported by mc3000_report.py).
  * Program values: params() below = custom_templates/mc3000.jinja; keep in step.
  */
 
-const VERSION = "1.0.6";
+import { t as tr, locale, setLanguage, dec } from "./mc3000-i18n.js?v=1.1.0";
+
+const VERSION = "1.1.0";
 const CH = [1, 2, 3, 4];
 const DB = "sensor.mc3000_cellen";
 const PALETTE = ["#e5484d", "#f76b15", "#ffc53d", "#46a758", "#12a594", "#0090ff",
@@ -29,37 +33,23 @@ const VMAX = { LiIon: 4200, LiFe: 3600, "LiIon 4.35V": 4350, LTO: 2850, NiMH: 16
 const VCUT = { LiIon: 2500, LiFe: 2500, "LiIon 4.35V": 3000, LTO: 1800, NiMH: 1000, NiCd: 1000, Eneloop: 1000, NiZn: 1200, RAM: 900 };
 const VSTO = { LiIon: 3700, LiFe: 3300, "LiIon 4.35V": 3800, LTO: 2400 };
 
+/* Texts are getters so that a language change applies without reloading. */
+const program = (key, icon, best = false) => ({ key, icon, best,
+  get name() { return tr(`p.${key}.name`); }, get short() { return tr(`p.${key}.short`); }, get desc() { return tr(`p.${key}.desc`); } });
 const PROGRAMS = [
-  { key: "kwaliteit", name: "Kwaliteitstest", icon: "mdi:shield-check", best: true,
-    short: "Alles meten en eindigen op opslagspanning",
-    desc: "Volledige, gestandaardiseerde test: laden, 30 min rust, capaciteit meten bij 0,2C (IEC 61960), " +
-          "30 min rust, opnieuw volladen, 30 min rust, IR-test bij volle cel, naar opslagspanning en daarna " +
-          "zelfontlading meten (1 u rust + 24 u). Eén rapport met oordeel aan het eind." },
-  { key: "capaciteit", name: "Capaciteitstest", icon: "mdi:battery-sync",
-    short: "Laden, ontladen, opslagspanning",
-    desc: "Snelle capaciteitsmeting: de lader doet C>D (vol laden, ontladen bij 0,2C), daarna naar de " +
-          "opslagspanning van deze cel. Eén rapport." },
-  { key: "laden", name: "Laden", icon: "mdi:battery-charging-high", short: "CC/CV tot vol",
-    desc: "Laden tot de laadspanning, stopt op de eindstroom (C/20)." },
-  { key: "opslag", name: "Opslag", icon: "mdi:battery-50", short: "Naar opslagspanning",
-    desc: "Laadt of ontlaadt naar de opslagspanning van het celtype." },
-  { key: "ontladen", name: "Ontladen", icon: "mdi:battery-arrow-down-outline", short: "0,2C tot ontlaadgrens",
-    desc: "Ontladen bij 0,2C tot de ontlaadspanning. Laat de cel leeg achter: daarna opladen of op opslag zetten." },
-  { key: "cyclus", name: "Cyclus C>D>C", icon: "mdi:sync", short: "Laden, ontladen, laden",
-    desc: "Eén volledige cyclus van de lader zelf; eindigt vol." },
-  { key: "refresh", name: "Refresh", icon: "mdi:refresh", short: "Opfrissen van de lader",
-    desc: "Refresh-modus van de MC3000 (ontladen en laden in één keer)." },
-  { key: "ir", name: "IR-test", icon: "mdi:omega", short: "15 s bij 1 A",
-    desc: "Korte inwendige-weerstandsmeting: 15 s ontladen bij 1 A. Geen rapport." },
+  program("kwaliteit", "mdi:shield-check", true),
+  program("capaciteit", "mdi:battery-sync"),
+  program("laden", "mdi:battery-charging-high"),
+  program("opslag", "mdi:battery-50"),
+  program("ontladen", "mdi:battery-arrow-down-outline"),
+  program("cyclus", "mdi:sync"),
+  program("refresh", "mdi:refresh"),
+  program("ir", "mdi:omega"),
 ];
 
-const STAGES = {
-  start: "Starten", laden1: "Laden (1/2)", rust1: "Rust na laden", ontladen: "Capaciteit meten",
-  rust2: "Rust na ontladen", laden2: "Laden (2/2)", rust3: "Rust voor IR", ir: "IR-test",
-  opslag: "Naar opslagspanning", zo_wacht: "Rust voor zelfontlading", zo_meet: "Zelfontlading 24 u",
-  koelen: "Afkoelen na fout", pauze: "Pauze na fout", cd: "Laden + ontladen", rapport: "Rapport",
-  klaar: "Klaar", afgebroken: "Afgebroken", gestopt: "Gestopt",
-};
+const STAGES = {};
+for (const k of ["start", "laden1", "rust1", "ontladen", "rust2", "laden2", "rust3", "ir", "opslag", "zo_wacht", "zo_meet", "koelen", "pauze", "cd", "rapport", "klaar", "afgebroken", "gestopt"])
+  Object.defineProperty(STAGES, k, { get: () => tr(`stage.${k}`), enumerable: true });
 const SEQ = {
   kwaliteit: ["laden1", "rust1", "ontladen", "rust2", "laden2", "rust3", "ir", "opslag", "zo_wacht", "zo_meet"],
   capaciteit: ["cd", "opslag"],
@@ -74,12 +64,12 @@ const num = (v, d = null) => { const n = parseFloat(v); return Number.isFinite(n
 const rnd = (x) => { const f = Math.floor(x); return Math.abs(x - f - 0.5) < 1e-9 ? (f % 2 === 0 ? f : f + 1) : Math.round(x); };
 const r50 = (v) => rnd(v / 50) * 50;
 const hm = (s) => { s = Math.max(0, Math.round(s)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return `${h}:${String(m).padStart(2, "0")}`; };
-const fmtDate = (s) => { if (!s) return ""; const d = new Date(String(s).replace(" ", "T")); return isNaN(d) ? s : d.toLocaleDateString("nl-NL", { day: "numeric", month: "short" }) + " " + d.toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit" }); };
+const fmtDate = (s) => { if (!s) return ""; const d = new Date(String(s).replace(" ", "T")); return isNaN(d) ? s : d.toLocaleDateString(locale(), { day: "numeric", month: "short" }) + " " + d.toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" }); };
 const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 40) || "type";
 const newId = () => "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
 const contrast = (hex) => { const h = (hex || "#888").replace("#", ""); const r = parseInt(h.substr(0, 2), 16), g = parseInt(h.substr(2, 2), 16), b = parseInt(h.substr(4, 2), 16); return (r * 299 + g * 587 + b * 114) / 1000 > 150 ? "#111" : "#fff"; };
 const verdictClass = (v) => { v = (v || "").toLowerCase(); if (v.startsWith("goed")) return "good"; if (v.startsWith("redelijk")) return "fair"; if (v.startsWith("matig")) return "warn"; if (v.startsWith("slecht")) return "bad"; return "unk"; };
-const verdictShort = (v) => { if (!v) return "–"; const s = v.split(" (")[0]; return s.startsWith("Slecht") ? "Slecht" : s; };
+const verdictShort = (v) => { if (!v) return "–"; const c = verdictClass(v); return c === "unk" ? v.split(" (")[0] : tr(`v.${c}`); };
 
 /** Charger values for one cell type and program (same rules as mc3000.jinja). */
 function params(t, mode, factor = 1) {
@@ -109,8 +99,8 @@ function duration(key, p) {
   const h = { kwaliteit: ch * 0.6 + 0.5 + di + 0.5 + ch + 0.5 + 0.1 + di * 0.5, capaciteit: ch * 0.6 + 0.2 + di + di * 0.5,
               laden: ch, opslag: di * 0.5, ontladen: di, cyclus: ch * 2 + di + 0.4, refresh: ch + di, ir: 0.02 }[key];
   if (h === undefined) return "";
-  const txt = h < 0.1 ? "± 1 min" : `± ${h < 10 ? h.toFixed(1).replace(".", ",") : Math.round(h)} u`;
-  return key === "kwaliteit" ? txt + " + 25 u zelfontlading" : txt;
+  const txt = h < 0.1 ? "± 1 min" : `± ${h < 10 ? dec(h.toFixed(1)) : Math.round(h)} ${tr("hours")}`;
+  return key === "kwaliteit" ? txt + " " + tr("plus_sd") : txt;
 }
 
 /* ---------------------------------------------------------------- styles */
@@ -247,6 +237,7 @@ class Mc3000Card extends HTMLElement {
 
   set hass(h) {
     this._hass = h;
+    if (setLanguage(this._cfg?.language || h.locale?.language || h.language)) this._lastSig = "";
     if (!this._root) this._init();
     const sig = this._sig();
     if (sig !== this._lastSig) { this._lastSig = sig; this._render(); if (this._modal?.live) this._modal.live(); }
@@ -299,7 +290,7 @@ class Mc3000Card extends HTMLElement {
     return this._view + "|" + ids.map((i) => { const s = this._st(i); return s ? s.state + (i === DB ? s.last_updated : "") : "-"; }).join("|");
   }
   _call(domain, service, data) {
-    return this._hass.callService(domain, service, data).catch((e) => this._toast("Mislukt: " + (e.message || e)));
+    return this._hass.callService(domain, service, data).catch((e) => this._toast(tr("failed", { e: e.message || e })));
   }
   _toast(msg) {
     const t = document.createElement("div");
@@ -351,7 +342,7 @@ class Mc3000Card extends HTMLElement {
       else if (this._view === "programmas") this._renderPrograms();
       else this._renderOverview();
     } catch (e) {
-      this._main.innerHTML = `<div class="empty">Fout in kaart: ${esc(e.message)}</div>`;
+      this._main.innerHTML = `<div class="empty">${esc(tr("carderror", { e: e.message }))}</div>`;
       console.error(e);
     }
   }
@@ -371,7 +362,7 @@ class Mc3000Card extends HTMLElement {
         : `<div class="cell empty"><div class="cap"></div><div class="body"></div><div class="plus">+</div></div>`;
       const amps = c.a !== null && charging ? `${c.a > 0 ? "+" : ""}${c.a.toFixed(2)} A` : (c.temp !== null ? `${c.temp.toFixed(0)} °C` : "");
       const tn = (c.type?.name || "?").split(" ");
-      const name = c.cell ? `<b>${esc(c.cell.print || tn[0])}</b><br>${esc(tn.slice(-1)[0])}` : `<span style="color:#7c8594">Kies cel</span>`;
+      const name = c.cell ? `<b>${esc(c.cell.print || tn[0])}</b><br>${esc(tn.slice(-1)[0])}` : `<span style="color:#7c8594">${tr("pick")}</span>`;
       return `<div class="slot" data-act="cell" data-ch="${c.ch}">
         <div class="no">${c.ch}</div><div class="led ${ledCls}"></div>
         ${cellHtml}
@@ -382,29 +373,29 @@ class Mc3000Card extends HTMLElement {
     };
     const pbtn = (c) => {
       const P = PROGRAMS.find((p) => p.key === c.prog);
-      let icon = "mdi:play-circle-outline", n = "Programma", s = "kiezen", cls = "";
+      let icon = "mdi:play-circle-outline", n = tr("program"), s = tr("choose"), cls = "";
       if (c.testActive) {
         icon = P?.icon || "mdi:progress-clock"; n = P?.name || c.prog; cls = "run";
         s = STAGES[c.stage] || c.stage;
         const left = this._left(c);
         if (left) s += ` · ${left}`;
       } else if (ACTIVE_STATUS.includes(c.status)) {
-        icon = P?.icon || "mdi:progress-clock"; n = P?.name || "Bezig"; cls = "run";
-        s = `${c.status === "Charging" ? "Laden" : c.status === "Discharging" ? "Ontladen" : "Pauze"} · ${c.elapsed || ""}`;
+        icon = P?.icon || "mdi:progress-clock"; n = P?.name || tr("busy"); cls = "run";
+        s = `${c.status === "Charging" ? tr("charging") : c.status === "Discharging" ? tr("discharging") : tr("pause")} · ${c.elapsed || ""}`;
       } else if (c.fault) {
-        icon = "mdi:alert-circle"; n = "Fout"; s = c.status.replace("FAULT: ", ""); cls = "err";
+        icon = "mdi:alert-circle"; n = tr("fault"); s = c.status.replace("FAULT: ", ""); cls = "err";
       } else if (c.status === "Done") {
-        icon = "mdi:check-circle-outline"; n = P?.name || "Klaar"; s = "klaar · opnieuw";
+        icon = "mdi:check-circle-outline"; n = P?.name || "Klaar"; s = tr("again");
       }
       return `<div class="pbtn ${cls}" data-act="prog" data-ch="${c.ch}"><ha-icon icon="${icon}"></ha-icon><div class="pn">${esc(n)}</div><div class="ps">${esc(s)}</div></div>`;
     };
     const res = (c) => {
       const r = this._lastReport(c.ch);
-      if (!r) return `<div class="res" data-act="rep" data-ch="${c.ch}"><div class="when">Nog geen rapport</div><div class="k">mAh</div><div class="v">–</div><div class="k">IR mΩ</div><div class="v">–</div><div class="k">SOH</div><div class="v">–</div></div>`;
+      if (!r) return `<div class="res" data-act="rep" data-ch="${c.ch}"><div class="when">${tr("noreport")}</div><div class="k">mAh</div><div class="v">–</div><div class="k">IR mΩ</div><div class="v">–</div><div class="k">SOH</div><div class="v">–</div></div>`;
       const ir = r.metingen?.ir ?? r.resistance_median_mohm;
       return `<div class="res" data-act="rep" data-ch="${c.ch}">
         <div class="when">${esc(fmtDate(r.end))}</div>
-        <div class="k">Ontladen</div><div class="v">${r.discharged_mah ?? "–"}${r.discharged_mah ? "" : ""}</div>
+        <div class="k">${tr("discharging")}</div><div class="v">${r.discharged_mah ?? "–"}${r.discharged_mah ? "" : ""}</div>
         <div class="k">IR mΩ</div><div class="v">${ir ?? "–"}</div>
         <div class="k">SOH</div><div class="v">${r.soh_percent != null ? r.soh_percent + "%" : "–"}</div>
         <span class="chip ${verdictClass(r.verdict)}">${esc(verdictShort(r.verdict))}</span>
@@ -413,15 +404,15 @@ class Mc3000Card extends HTMLElement {
     this._main.innerHTML = `
       <div class="panel">
         <div class="phead"><div class="brand">SKYRC <span>MC3000</span></div>
-          <div class="chips"><span><span class="dotc" style="background:${online ? "#2fd16b" : "#e5484d"}"></span>${online ? "verbonden" : "offline"}</span>
+          <div class="chips"><span><span class="dotc" style="background:${online ? "#2fd16b" : "#e5484d"}"></span>${online ? tr("connected") : "offline"}</span>
           ${vin ? `<span>${num(vin, 0).toFixed(1)} V</span>` : ""}</div></div>
         <div class="grid4">${chans.map(slot).join("")}</div>
       </div>
-      <div class="row-label">Programma</div>
+      <div class="row-label">${tr("program")}</div>
       <div class="grid4">${chans.map(pbtn).join("")}</div>
-      <div class="row-label">Laatste resultaat</div>
+      <div class="row-label">${tr("lastresult")}</div>
       <div class="grid4">${chans.map(res).join("")}</div>
-      <div class="foot" style="align-items:center"><button class="btn" data-nav="${esc(this._cfg.reports_path || "rapporten")}">Rapporten-tabel</button>
+      <div class="foot" style="align-items:center"><button class="btn" data-nav="${esc(this._cfg.reports_path || "rapporten")}">${tr("reports")}</button>
         ${this._cfg.reports_url ? `<a class="lnk" href="${esc(this._cfg.reports_url)}" target="_blank" rel="noopener">GitHub ›</a>` : ""}</div>`;
     this._main.querySelector("[data-nav]").addEventListener("click", (e) => this._navigate(e.target.dataset.nav));
     this._main.querySelectorAll("[data-act]").forEach((el) => el.addEventListener("click", () => {
@@ -440,12 +431,12 @@ class Mc3000Card extends HTMLElement {
   _left(c) {
     if (!c.moment || !["rust1", "rust2", "rust3", "ir", "zo_wacht", "zo_meet", "koelen", "pauze"].includes(c.stage)) return c.elapsed && ACTIVE_STATUS.includes(c.status) ? c.elapsed : "";
     const t = new Date(c.moment.replace(" ", "T")).getTime() - Date.now();
-    return t > 0 ? `nog ${hm(t / 1000)}` : "";
+    return t > 0 ? tr("left", { t: hm(t / 1000) }) : "";
   }
 
   /* --------------------------------------------------------- modal */
   _openModal(title, html, bind, opts = {}) {
-    this._modalEl.innerHTML = `<div class="ov"><div class="sheet"><div class="sh">${opts.dot ? `<span class="dotc" style="width:14px;height:14px;background:${esc(opts.dot)}"></span>` : ""}<h2>${title}</h2><button class="x" aria-label="Sluiten">×</button></div><div class="mb">${html}</div></div></div>`;
+    this._modalEl.innerHTML = `<div class="ov"><div class="sheet"><div class="sh">${opts.dot ? `<span class="dotc" style="width:14px;height:14px;background:${esc(opts.dot)}"></span>` : ""}<h2>${title}</h2><button class="x" aria-label="${tr("close")}">×</button></div><div class="mb">${html}</div></div></div>`;
     const ov = this._modalEl.querySelector(".ov");
     ov.addEventListener("click", (e) => { if (e.target === ov) this._closeModal(); });
     ov.querySelector(".x").addEventListener("click", () => this._closeModal());
@@ -468,24 +459,24 @@ class Mc3000Card extends HTMLElement {
         return `<div class="item ${id === c.cellId ? "sel" : ""}" data-id="${esc(id)}">
           <span class="sw" style="background:${esc(x.color || "#888")}"></span>
           <div class="tx"><div class="t1">${esc(t.name || "?")}${x.print ? ` · ${esc(x.print)}` : ""}</div>
-          <div class="t2">${esc(x.note || "")}${last ? ` · laatst ${esc(verdictShort(last.verdict))}${last.soh_percent != null ? " " + last.soh_percent + "%" : ""}` : ""}</div></div>
+          <div class="t2">${esc(x.note || "")}${last ? ` · ${esc(tr("last", { v: verdictShort(last.verdict) }))}${last.soh_percent != null ? " " + last.soh_percent + "%" : ""}` : ""}</div></div>
           ${x.fav ? `<span class="star on">★</span>` : ""}</div>`;
       }).join("");
       body.innerHTML = `
-        ${c.running ? `<div class="hint" style="margin-bottom:10px">Dit kanaal is bezig. Een andere cel kiezen verandert alleen naam/kleur in het rapport, niet de lopende instellingen.</div>` : ""}
-        <div class="list">${items || `<div class="empty">Nog geen favorieten. Zet een ster bij cellen op het tabblad Cellen, of toon alle cellen.</div>`}</div>
-        <div class="foot"><button class="btn sec" data-a="all">${showAll ? "Alleen favorieten" : "Alle cellen"}</button>
-        <button class="btn sec" data-a="none">Geen cel</button></div>`;
+        ${c.running ? `<div class="hint" style="margin-bottom:10px">${tr("busyhint")}</div>` : ""}
+        <div class="list">${items || `<div class="empty">${tr("nofav")}</div>`}</div>
+        <div class="foot"><button class="btn sec" data-a="all">${showAll ? tr("favonly") : tr("allcells")}</button>
+        <button class="btn sec" data-a="none">${tr("nocell")}</button></div>`;
       body.querySelectorAll(".item").forEach((el) => el.addEventListener("click", async () => {
         await this._call("script", "mc3000_cel_kiezen", { channel: ch, cell: el.dataset.id });
-        this._closeModal(); this._toast(`Kanaal ${ch}: cel gekozen`);
+        this._closeModal(); this._toast(tr("cellpicked", { ch: ch }));
       }));
       body.querySelector('[data-a="all"]').addEventListener("click", () => { showAll = !showAll; draw(body); });
       body.querySelector('[data-a="none"]').addEventListener("click", async () => {
         await this._call("script", "mc3000_cel_kiezen", { channel: ch, cell: "" }); this._closeModal();
       });
     };
-    this._openModal(`Kanaal ${ch} · cel kiezen`, "", draw);
+    this._openModal(tr("t_pick", { ch: ch }), "", draw);
   }
 
   /* ---------------- program sheet ---------------- */
@@ -496,17 +487,17 @@ class Mc3000Card extends HTMLElement {
       const p = params(c.type, "laden");
       if (c.running || c.fault) {
         if (!body.querySelector("#live")) {
-          body.innerHTML = `<div id="live" class="lchart"><div class="hint">Grafiek laden…</div></div><div id="info"></div>`;
+          body.innerHTML = `<div id="live" class="lchart"><div class="hint">${tr("loadchart")}</div></div><div id="info"></div>`;
           this._liveChart(ch, body.querySelector("#live"));
           clearInterval(this._chartTimer);
           this._chartTimer = setInterval(() => { const el = this._modal?.body?.querySelector("#live"); if (el) this._liveChart(ch, el); }, 60000);
         }
         const info = body.querySelector("#info");
-        info.innerHTML = this._runHtml(c) + `<div class="foot"><button class="btn danger" data-a="stop">Stoppen</button>${c.fault ? `<button class="btn sec" data-a="new">Nieuw programma</button>` : ""}</div>`;
+        info.innerHTML = this._runHtml(c) + `<div class="foot"><button class="btn danger" data-a="stop">${tr("stop")}</button>${c.fault ? `<button class="btn sec" data-a="new">${tr("newprog")}</button>` : ""}</div>`;
         body = info;
         body.querySelector('[data-a="stop"]').addEventListener("click", async () => {
-          if (!confirm(`Kanaal ${ch} stoppen?${c.testActive ? " De test wordt afgebroken." : ""}`)) return;
-          await this._call("script", "mc3000_programma_stop", { channel: ch }); this._toast("Gestopt"); this._closeModal();
+          if (!confirm(tr("confirmstop", { ch: ch }) + (c.testActive ? " " + tr("testabort") : ""))) return;
+          await this._call("script", "mc3000_programma_stop", { channel: ch }); this._toast(tr("stopped")); this._closeModal();
         });
         body.querySelector('[data-a="new"]')?.addEventListener("click", () => { clearInterval(this._chartTimer); this._chartTimer = null; c.running = false; drawList(this._modal.body, c, p); });
         return;
@@ -515,17 +506,17 @@ class Mc3000Card extends HTMLElement {
     };
     const drawList = (body, c, p) => {
       if (!c.cell) {
-        body.innerHTML = `<div class="empty">Kies eerst een cel voor kanaal ${ch}.</div><div class="foot"><button class="btn" data-a="pick">Cel kiezen</button></div>`;
+        body.innerHTML = `<div class="empty">${tr("firstpick", { ch: ch })}</div><div class="foot"><button class="btn" data-a="pick">${tr("pickcell")}</button></div>`;
         body.querySelector('[data-a="pick"]').addEventListener("click", () => this._openCellPicker(ch));
         return;
       }
       const rows = PROGRAMS.map((P) => {
         const q = params(c.type, P.key === "ontladen" ? "ontladen" : P.key === "laden" ? "laden" : "x");
         const det = open === P.key ? `<div style="padding:4px 2px 2px"><p class="hint" style="margin:6px 0 8px">${esc(P.desc)}</p>${this._paramKv(P.key, q)}
-          ${P.key === "kwaliteit" ? `<label class="f" style="display:flex;gap:8px;align-items:center"><input type="checkbox" data-a="zo" ${this._s("input_boolean.mc3000_zelfontlading") === "on" ? "checked" : ""}> Zelfontlading meten (+25 u)</label>` : ""}
-          <div class="foot"><button class="btn" data-a="start" data-k="${P.key}">Start ${esc(P.name.toLowerCase())}</button></div></div>` : "";
+          ${P.key === "kwaliteit" ? `<label class="f" style="display:flex;gap:8px;align-items:center"><input type="checkbox" data-a="zo" ${this._s("input_boolean.mc3000_zelfontlading") === "on" ? "checked" : ""}>${tr("selfcheck")}</label>` : ""}
+          <div class="foot"><button class="btn" data-a="start" data-k="${P.key}">${esc(tr("startbtn", { p: P.name.toLowerCase() }))}</button></div></div>` : "";
         return `<div class="item ${open === P.key ? "sel" : ""}" data-k="${P.key}" style="flex-wrap:wrap">
-          <ha-icon icon="${P.icon}"></ha-icon><div class="tx"><div class="t1">${esc(P.name)} ${P.best ? `<span class="best">aanbevolen</span>` : ""}</div>
+          <ha-icon icon="${P.icon}"></ha-icon><div class="tx"><div class="t1">${esc(P.name)} ${P.best ? `<span class="best">${tr("recommended")}</span>` : ""}</div>
           <div class="t2">${esc(P.short)} · ${esc(duration(P.key, q))}</div></div>
           <div style="width:100%">${det}</div></div>`;
       }).join("");
@@ -538,13 +529,13 @@ class Mc3000Card extends HTMLElement {
         this._call("input_boolean", e.target.checked ? "turn_on" : "turn_off", { entity_id: "input_boolean.mc3000_zelfontlading" }));
       body.querySelector('[data-a="start"]')?.addEventListener("click", async (e) => {
         const k = e.target.dataset.k;
-        e.target.disabled = true; e.target.textContent = "Bezig met starten…";
+        e.target.disabled = true; e.target.textContent = tr("starting");
         await this._call("script", "mc3000_programma_start", { channel: ch, program: k });
-        this._toast(`Kanaal ${ch}: ${PROGRAMS.find((x) => x.key === k).name} gestart`);
+        this._toast(tr("started", { ch: ch, p: PROGRAMS.find((x) => x.key === k).name }));
         this._closeModal();
       });
     };
-    this._openModal(`Kanaal ${ch} · programma`, "", draw, { live: () => { const b = this._modal?.body; if (b && (this._chan(ch).running || this._chan(ch).fault) && !b.querySelector("input")) draw(b); } });
+    this._openModal(tr("t_prog", { ch: ch }), "", draw, { live: () => { const b = this._modal?.body; if (b && (this._chan(ch).running || this._chan(ch).fault) && !b.querySelector("input")) draw(b); } });
   }
   /** Start of the running program: test start (multi-step) or the channel's start helper. */
   _runStart(ch) {
@@ -562,7 +553,7 @@ class Mc3000Card extends HTMLElement {
     try {
       hist = await this._hass.callApi("GET", `history/period/${encodeURIComponent(start.toISOString())}?filter_entity_id=${ids.join(",")}` +
         `&end_time=${encodeURIComponent(new Date().toISOString())}&minimal_response&no_attributes`);
-    } catch (e) { el.innerHTML = `<div class="hint">Geschiedenis niet beschikbaar (${esc(e.message || e)})</div>`; return; }
+    } catch (e) { el.innerHTML = `<div class="hint">${esc(tr("nohistory", { e: e.message || e }))}</div>`; return; }
     const series = {};
     for (const arr of hist || []) {
       if (!arr.length) continue;
@@ -572,10 +563,10 @@ class Mc3000Card extends HTMLElement {
     // the current state is already final in the history, but add "now" so the lines reach the right edge
     for (const id of ids) { const st = num(this._s(id)); if (st !== null) (series[id] = series[id] || []).push([Date.now(), st]); }
     el.innerHTML = this._chartSvg(start.getTime(), Date.now(), [
-      { label: "Spanning", unit: "V", color: "#1b6fd0", pts: series[ids[0]] || [], dec: 2 },
-      { label: "Stroom", unit: "A", color: "#d9731a", pts: series[ids[1]] || [], dec: 2, zero: true },
-      { label: "Capaciteit", unit: "mAh", color: "#30a46c", pts: series[ids[2]] || [], dec: 0 },
-    ]) + `<div class="hint" style="margin-top:4px">Sinds ${esc(start.toLocaleString("nl-NL", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }))} · ververst elke minuut · ${new Date().toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit" })}</div>`;
+      { label: tr("voltage"), unit: "V", color: "#1b6fd0", pts: series[ids[0]] || [], dec: 2 },
+      { label: tr("current"), unit: "A", color: "#d9731a", pts: series[ids[1]] || [], dec: 2, zero: true },
+      { label: tr("capacity"), unit: "mAh", color: "#30a46c", pts: series[ids[2]] || [], dec: 0 },
+    ]) + `<div class="hint" style="margin-top:4px">${esc(tr("since", { s: start.toLocaleString(locale(), { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }), n: new Date().toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" }) }))}</div>`;
   }
   _chartSvg(t0, t1, panels) {
     const W = 600, L = 46, R = 10, PH = 78, GAP = 22, T = 6;
@@ -607,7 +598,7 @@ class Mc3000Card extends HTMLElement {
         for (const [t, v] of p.pts) { const xx = x(Math.max(t, t0)).toFixed(1), yy = y(v).toFixed(1);
           d += prev === null ? `M${xx},${yy}` : `H${xx}V${yy}`; prev = yy; }
         o += `<path d="${d}" fill="none" stroke="${p.color}" stroke-width="1.6"/>`;
-      } else o += `<text x="${(L + W - R) / 2}" y="${top + PH / 2}" text-anchor="middle" fill="var(--secondary-text-color,#888)">geen data</text>`;
+      } else o += `<text x="${(L + W - R) / 2}" y="${top + PH / 2}" text-anchor="middle" fill="var(--secondary-text-color,#888)">${tr("nodata")}</text>`;
     });
     return o + `</svg>`;
   }
@@ -617,29 +608,29 @@ class Mc3000Card extends HTMLElement {
     const add = (k, v) => kv.push(`<div>${esc(k)}</div><div>${esc(v)}</div>`);
     const chg = ["kwaliteit", "capaciteit", "laden", "cyclus", "refresh", "opslag"].includes(key);
     const dis = ["kwaliteit", "capaciteit", "ontladen", "cyclus", "refresh", "opslag"].includes(key);
-    if (key === "ir") { add("Ontlaadstroom", "1,00 A, 15 s stabiel"); add("Resultaat", "IR in mΩ op het kanaal"); return `<div class="kv">${kv.join("")}</div>`; }
-    if (chg) { add("Laadstroom", `${(q.chg / 1000).toFixed(2)} A`); add("Laadspanning", `${(q.vmax / 1000).toFixed(2)} V`); add("Eindstroom", `${q.endc} mA`); }
-    if (dis) { add("Ontlaadstroom", `${(q.dis / 1000).toFixed(2)} A (0,2C)`); add("Ontlaadgrens", `${(q.vcut / 1000).toFixed(2)} V`); }
-    if (["kwaliteit", "capaciteit", "opslag"].includes(key)) add("Opslagspanning", `${(q.vsto / 1000).toFixed(2)} V`);
-    add("Capaciteitslimiet", `${q.caplimit} mAh`); add("Tijdslimiet/stap", `${hm(q.tcut * 60)} u`); add("Temperatuurgrens", `${q.temp} °C`);
+    if (key === "ir") { add(tr("dischargecurrent"), tr("irset")); add(tr("result"), tr("irresult")); return `<div class="kv">${kv.join("")}</div>`; }
+    if (chg) { add(tr("chargecurrent"), `${(q.chg / 1000).toFixed(2)} A`); add(tr("chargevoltage"), `${(q.vmax / 1000).toFixed(2)} V`); add(tr("endcurrent"), `${q.endc} mA`); }
+    if (dis) { add(tr("dischargecurrent"), `${(q.dis / 1000).toFixed(2)} A (0,2C)`); add(tr("cutoff"), `${(q.vcut / 1000).toFixed(2)} V`); }
+    if (["kwaliteit", "capaciteit", "opslag"].includes(key)) add(tr("storagevoltage"), `${(q.vsto / 1000).toFixed(2)} V`);
+    add(tr("caplimit"), `${q.caplimit} mAh`); add(tr("timelimit_step"), tr("hm", { t: hm(q.tcut * 60) })); add(tr("templimit"), `${q.temp} °C`);
     return `<div class="kv">${kv.join("")}</div>`;
   }
   _runHtml(c) {
     const P = PROGRAMS.find((p) => p.key === c.prog);
     const kv = `<div class="kv">
-      <div>Status</div><div>${esc(c.status)}</div>
-      <div>Spanning</div><div>${c.v !== null ? c.v.toFixed(3) + " V" : "–"}</div>
-      <div>Stroom</div><div>${c.a !== null ? c.a.toFixed(2) + " A" : "–"}</div>
-      <div>Capaciteit (stap)</div><div>${c.mah !== null ? Math.round(c.mah) + " mAh" : "–"}</div>
-      <div>Temperatuur</div><div>${c.temp !== null ? c.temp.toFixed(0) + " °C" : "–"}</div>
+      <div>${tr("status")}</div><div>${esc(c.status)}</div>
+      <div>${tr("voltage")}</div><div>${c.v !== null ? c.v.toFixed(3) + " V" : "–"}</div>
+      <div>${tr("current")}</div><div>${c.a !== null ? c.a.toFixed(2) + " A" : "–"}</div>
+      <div>${tr("capstep")}</div><div>${c.mah !== null ? Math.round(c.mah) + " mAh" : "–"}</div>
+      <div>${tr("temperature")}</div><div>${c.temp !== null ? c.temp.toFixed(0) + " °C" : "–"}</div>
       <div>IR</div><div>${c.ir !== null ? c.ir + " mΩ" : "–"}</div>
-      <div>Verstreken (stap)</div><div>${esc(c.elapsed || "–")}</div></div>`;
+      <div>${tr("elapsedstep")}</div><div>${esc(c.elapsed || "–")}</div></div>`;
     let steps = "";
     if (c.testActive) {
       const seq = SEQ[c.prog].filter((s) => c.prog !== "kwaliteit" || this._s("input_boolean.mc3000_zelfontlading") === "on" || !s.startsWith("zo_"));
       const cur = ["koelen", "pauze"].includes(c.stage) ? c.kt[3] : c.stage;
       const idx = seq.indexOf(cur);
-      steps = `<div class="sec-t">Verloop</div><div class="steps">` + seq.map((s, i) => {
+      steps = `<div class="sec-t">${tr("progress")}</div><div class="steps">` + seq.map((s, i) => {
         const cls = i < idx ? "done" : i === idx ? "now" : "";
         let sd = "";
         if (i === idx) sd = ["koelen", "pauze"].includes(c.stage) ? `${STAGES[c.stage]} ${this._left(c)}` : this._left(c);
@@ -647,51 +638,51 @@ class Mc3000Card extends HTMLElement {
       }).join("") + `<div class="step"><div class="bul"></div><div><div class="sn">Rapport</div></div></div></div>`;
       const data = this._s(`input_text.mc3000_ch${c.ch}_kt_data`) || "";
       const m = Object.fromEntries(data.split(";").filter((x) => x.includes("=") && !x.startsWith("notes")).map((x) => x.split("=")));
-      const ml = { v_vol: ["Na laden", "mV"], v_rust: ["Na 30 min rust", "mV"], v_leeg: ["Na ontladen + rust", "mV"], ir: ["IR-test", "mΩ"], sd0: ["Start zelfontlading", "mV"], sd: ["Zelfontlading 24 u", "mV"] };
+      const ml = { v_vol: [tr("m.v_vol"), "mV"], v_rust: [tr("m.v_rust"), "mV"], v_leeg: [tr("m.v_leeg"), "mV"], ir: [tr("stage.ir"), "mΩ"], sd0: [tr("m.sd0"), "mV"], sd: [tr("stage.zo_meet"), "mV"] };
       const mk = Object.keys(ml).filter((k) => m[k] !== undefined);
-      if (mk.length) steps += `<div class="sec-t">Metingen tot nu toe</div><div class="kv">${mk.map((k) => `<div>${ml[k][0]}</div><div>${esc(m[k])} ${ml[k][1]}</div>`).join("")}</div>`;
+      if (mk.length) steps += `<div class="sec-t">${tr("sofar")}</div><div class="kv">${mk.map((k) => `<div>${ml[k][0]}</div><div>${esc(m[k])} ${ml[k][1]}</div>`).join("")}</div>`;
     }
-    return `<div class="hint" style="margin-bottom:10px"><b>${esc(P?.name || "Programma")}</b>${c.cell ? ` · <span class="dotc" style="background:${esc(c.cell.color)}"></span>${esc(c.type?.name || "")}${c.cell.print ? " · " + esc(c.cell.print) : ""}` : ""}</div>${kv}${steps}`;
+    return `<div class="hint" style="margin-bottom:10px"><b>${esc(P?.name || tr("program"))}</b>${c.cell ? ` · <span class="dotc" style="background:${esc(c.cell.color)}"></span>${esc(c.type?.name || "")}${c.cell.print ? " · " + esc(c.cell.print) : ""}` : ""}</div>${kv}${steps}`;
   }
 
   /* ---------------- report sheet ---------------- */
   _openReport(ch, tag) {
     const list = this._reports.filter((r) => String(r.channel) === String(ch));
     const r = tag ? this._reports.find((x) => x.tag === tag) : list[0];
-    if (!r) { this._toast(this._reports.length ? `Nog geen rapport voor kanaal ${ch}` : "Rapporten nog niet geladen"); return; }
+    if (!r) { this._toast(this._reports.length ? tr("noreportch", { ch: ch }) : tr("notloaded")); return; }
     const pm = r.params || {};
     const m = r.metingen || {};
     const v = (x, u = "") => (x === null || x === undefined || x === "" ? "–" : `${x}${u}`);
     const kv = (rows) => `<div class="kv">${rows.filter((x) => x[1] !== "–").map(([k, val]) => `<div>${esc(k)}</div><div>${esc(val)}</div>`).join("")}</div>`;
     const meas = kv([
-      ["SOH", v(r.soh_percent, " %")], ["Capaciteit (ontladen)", v(r.discharged_mah, " mAh")], ["Nominaal", v(r.rated_capacity_mah, " mAh")],
-      ["Geladen", v(r.charged_mah, " mAh")], ["Volledig ontladen", r.full_discharge ? "ja" : "nee"],
-      ["IR-test volle cel", v(m.ir, " mΩ")], ["IR mediaan (ontladen)", v(r.resistance_median_mohm, " mΩ")], ["IR piek", v(r.resistance_max_mohm, " mΩ")],
-      ["Spanning na laden", v(m.v_vol, " mV")], ["Na 30 min rust", v(m.v_rust, " mV")], ["Na ontladen + rust", v(m.v_leeg, " mV")],
-      ["Zelfontlading 24 u", v(m.sd, " mV")], ["Laagste ontlaadspanning", v(r.discharge_min_mv, " mV")],
-      ["Temperatuur start / max", r.temp_start_c != null ? `${r.temp_start_c} / ${r.temp_max_c} °C` : "–"], ["Cycli", v(r.cycles)],
+      ["SOH", v(r.soh_percent, " %")], [tr("capdis"), v(r.discharged_mah, " mAh")], [tr("rated"), v(r.rated_capacity_mah, " mAh")],
+      [tr("charged"), v(r.charged_mah, " mAh")], [tr("fulldis"), r.full_discharge ? tr("yes") : tr("no")],
+      [tr("irfull"), v(m.ir, " mΩ")], [tr("irmed"), v(r.resistance_median_mohm, " mΩ")], [tr("irpeak"), v(r.resistance_max_mohm, " mΩ")],
+      [tr("vafter"), v(m.v_vol, " mV")], ["Na 30 min rust", v(m.v_rust, " mV")], ["Na ontladen + rust", v(m.v_leeg, " mV")],
+      ["Zelfontlading 24 u", v(m.sd, " mV")], [tr("lowv"), v(r.discharge_min_mv, " mV")],
+      [tr("tempmax"), r.temp_start_c != null ? `${r.temp_start_c} / ${r.temp_max_c} °C` : "–"], [tr("cycles"), v(r.cycles)],
     ]);
     const set = kv([
-      ["Laadspanning", pm.charge_cutoff_mv ? (pm.charge_cutoff_mv / 1000).toFixed(2) + " V" : "–"],
-      ["Ontlaadgrens", pm.discharge_cutoff_mv || r.discharge_cutoff_mv ? ((pm.discharge_cutoff_mv || r.discharge_cutoff_mv) / 1000).toFixed(2) + " V" : "–"],
-      ["Eindstroom laden", v(pm.charge_end_ma, " mA")], ["Eindstroom ontladen", v(pm.discharge_end_ma, " mA")],
-      ["Capaciteitslimiet", v(pm.capacity_limit_mah, " mAh")], ["Tijdslimiet", pm.time_cutoff_min ? hm(pm.time_cutoff_min * 60) + " u" : "–"],
-      ["Temperatuurgrens", v(pm.temp_cutoff_c, " °C")], ["Nominale IR", v(r.rated_resistance_mohm, " mΩ")],
+      [tr("chargevoltage"), pm.charge_cutoff_mv ? (pm.charge_cutoff_mv / 1000).toFixed(2) + " V" : "–"],
+      [tr("cutoff"), pm.discharge_cutoff_mv || r.discharge_cutoff_mv ? ((pm.discharge_cutoff_mv || r.discharge_cutoff_mv) / 1000).toFixed(2) + " V" : "–"],
+      [tr("endchg"), v(pm.charge_end_ma, " mA")], [tr("enddis"), v(pm.discharge_end_ma, " mA")],
+      [tr("caplimit"), v(pm.capacity_limit_mah, " mAh")], [tr("timelimit"), pm.time_cutoff_min ? tr("hm", { t: hm(pm.time_cutoff_min * 60) }) : "–"],
+      [tr("templimit"), v(pm.temp_cutoff_c, " °C")], [tr("ratedir"), v(r.rated_resistance_mohm, " mΩ")],
     ]);
     const cellTxt = r.cell ? `${r.cell.type_name || ""}${r.cell.print ? " · " + r.cell.print : ""}${r.cell.note ? " · " + r.cell.note : ""}` : r.battery;
     const others = list.filter((x) => x.tag !== r.tag).slice(0, 12).map((x) => `<div class="item" data-tag="${esc(x.tag)}"><span class="sw" style="background:${esc(x.cell?.color || "#bbb")}"></span><div class="tx"><div class="t1">${esc(fmtDate(x.end))} · ${esc(x.program)}</div><div class="t2">${esc(x.battery)} · ${x.soh_percent != null ? x.soh_percent + "%" : "–"}</div></div><span class="chip ${verdictClass(x.verdict)}">${esc(verdictShort(x.verdict))}</span></div>`).join("");
     const html = `
       <div class="hint">${esc(cellTxt)}<br>${esc(r.program)} · ${esc(fmtDate(r.start))} – ${esc(fmtDate(r.end))} · ${esc(r.status)}</div>
       <div style="margin:10px 0"><span class="chip ${verdictClass(r.verdict)}" style="font-size:13px;padding:4px 10px">${esc(r.verdict || "–")}</span></div>
-      ${r.svg ? `<img class="chart" src="${esc(r.svg)}" alt="grafiek spanning en stroom">` : `<div class="hint">Grafiek nog niet lokaal beschikbaar.</div>`}
-      <div class="sec-t">Conclusie</div><ul class="rs">${(r.verdict_reasons || []).map((x) => `<li>${md(x)}</li>`).join("")}</ul>
-      <div class="sec-t">Gemeten</div>${meas}
-      <div class="sec-t">Ingesteld</div>${set}
-      <div class="sec-t">Verklaring einde</div><ul class="rs">${(r.explanation || []).map((x) => `<li>${md(x)}</li>`).join("")}</ul>
-      ${r.flags?.length ? `<div class="sec-t">Waarschuwingen</div><ul class="rs">${r.flags.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
-      <div class="foot">${r.url ? `<a class="btn sec" href="${esc(r.url)}" target="_blank" rel="noopener" style="text-decoration:none">${/^https?:/.test(r.url) ? "Op GitHub" : "Volledig rapport"}</a>` : ""}</div>
-      ${others ? `<div class="sec-t">Eerdere rapporten kanaal ${ch}</div><div class="list">${others}</div>` : ""}`;
-    this._openModal(`Kanaal ${ch} · rapport`, html, (body) => {
+      ${r.svg ? `<img class="chart" src="${esc(r.svg)}" alt="${tr("chartalt")}">` : `<div class="hint">${tr("nochart")}</div>`}
+      <div class="sec-t">${tr("conclusion")}</div><ul class="rs">${(r.verdict_reasons || []).map((x) => `<li>${md(x)}</li>`).join("")}</ul>
+      <div class="sec-t">${tr("measured")}</div>${meas}
+      <div class="sec-t">${tr("settings")}</div>${set}
+      <div class="sec-t">${tr("why")}</div><ul class="rs">${(r.explanation || []).map((x) => `<li>${md(x)}</li>`).join("")}</ul>
+      ${r.flags?.length ? `<div class="sec-t">${tr("warnings")}</div><ul class="rs">${r.flags.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
+      <div class="foot">${r.url ? `<a class="btn sec" href="${esc(r.url)}" target="_blank" rel="noopener" style="text-decoration:none">${/^https?:/.test(r.url) ? tr("ongithub") : tr("fullreport")}</a>` : ""}</div>
+      ${others ? `<div class="sec-t">${tr("earlier", { ch: ch })}</div><div class="list">${others}</div>` : ""}`;
+    this._openModal(tr("t_rep", { ch: ch }), html, (body) => {
       body.querySelectorAll("[data-tag]").forEach((el) => el.addEventListener("click", () => this._openReport(ch, el.dataset.tag)));
     }, { dot: r.cell?.color });
   }
@@ -714,8 +705,8 @@ class Mc3000Card extends HTMLElement {
         return `<div class="item" data-id="${esc(id)}">
           <span class="star ${x.fav ? "on" : ""}" data-star="${esc(id)}">${x.fav ? "★" : "☆"}</span>
           <span class="sw" style="background:${esc(x.color || "#888")}"></span>
-          <div class="tx"><div class="t1">${x.print ? esc(x.print) : `<span style="color:var(--secondary-text-color)">(geen print)</span>`}</div>
-          <div class="t2">${esc(x.note || "geen notitie")}</div></div>
+          <div class="tx"><div class="t1">${x.print ? esc(x.print) : `<span style="color:var(--secondary-text-color)">${tr("noprint")}</span>`}</div>
+          <div class="t2">${esc(x.note || tr("nonote"))}</div></div>
           ${inCh[id] ? `<span class="badge">Ch${inCh[id].join(",")}</span>` : ""}
           ${last ? `<span class="chip ${verdictClass(last.verdict)}">${last.soh_percent != null ? last.soh_percent + "%" : esc(verdictShort(last.verdict))}</span>` : ""}
         </div>`;
@@ -729,26 +720,26 @@ class Mc3000Card extends HTMLElement {
       const t = db.types[tk]; const p = params(t, "laden");
       const n = Object.values(db.cells).filter((x) => x.type === tk).length;
       const sp = (k, val) => `<div><div class="sk">${k}</div><div class="sv">${val}</div></div>`;
-      return `<div class="typecard" data-type="${esc(tk)}"><div class="tn"><span>${esc(t.name)}</span><span class="badge">${n} cel${n === 1 ? "" : "len"}</span></div>
-        <div class="specs">${sp("Chemie", esc(t.chem || "LiIon"))}${sp("Capaciteit", `${esc(t.cap)}`)}${sp("Std. laden", t.chg_std ? `${(t.chg_std / 1000).toFixed(2)} A` : "–")}${sp("Max ontl.", t.dis_max ? `${t.dis_max} A` : "–")}
-        ${sp("V max", (p.vmax / 1000).toFixed(2))}${sp("V min", (p.vcut / 1000).toFixed(2))}${sp("V opslag", p.vsto ? (p.vsto / 1000).toFixed(2) : "–")}${sp("IR mΩ", t.ir || "–")}</div></div>`;
+      return `<div class="typecard" data-type="${esc(tk)}"><div class="tn"><span>${esc(t.name)}</span><span class="badge">${tr(n === 1 ? "cellcount1" : "cellcount", { n: n })}</span></div>
+        <div class="specs">${sp(tr("chem"), esc(t.chem || "LiIon"))}${sp(tr("capacity"), `${esc(t.cap)}`)}${sp(tr("stdchg"), t.chg_std ? `${(t.chg_std / 1000).toFixed(2)} A` : "–")}${sp(tr("maxdis"), t.dis_max ? `${t.dis_max} A` : "–")}
+        ${sp("V max", (p.vmax / 1000).toFixed(2))}${sp("V min", (p.vcut / 1000).toFixed(2))}${sp(tr("vsto"), p.vsto ? (p.vsto / 1000).toFixed(2) : "–")}${sp("IR mΩ", t.ir || "–")}</div></div>`;
     }).join("");
     const empty = !Object.keys(db.types).length;
     this._main.innerHTML = `
-      ${empty ? `<div class="box" style="margin-bottom:12px"><div class="empty">De celdatabase is leeg.</div><div class="foot"><button class="btn" data-a="restore">Herstel uit backup</button></div></div>` : ""}
-      <div class="toolbar"><div class="seg"><button data-f="fav" class="${this._cellFilter === "fav" ? "on" : ""}">★ Favorieten</button><button data-f="all" class="${this._cellFilter === "all" ? "on" : ""}">Alle cellen</button></div>
-        <span style="flex:1"></span><button class="btn small" data-a="newcell">+ Cel</button></div>
-      ${cellsHtml || `<div class="empty">${this._cellFilter === "fav" ? "Geen favorieten. Kies “Alle cellen” en tik op ☆." : "Nog geen cellen."}</div>`}
-      <div class="row-label" style="margin-top:22px;display:flex;align-items:center"><span style="flex:1">Celtypes · datasheet</span><button class="btn small sec" data-a="newtype">+ Type</button></div>
+      ${empty ? `<div class="box" style="margin-bottom:12px"><div class="empty">${tr("emptydb")}</div><div class="foot"><button class="btn" data-a="restore">${tr("restore")}</button></div></div>` : ""}
+      <div class="toolbar"><div class="seg"><button data-f="fav" class="${this._cellFilter === "fav" ? "on" : ""}">${tr("favourites")}</button><button data-f="all" class="${this._cellFilter === "all" ? "on" : ""}">${tr("allcells")}</button></div>
+        <span style="flex:1"></span><button class="btn small" data-a="newcell">${tr("addcell")}</button></div>
+      ${cellsHtml || `<div class="empty">${this._cellFilter === "fav" ? tr("nofavs") : tr("nocells")}</div>`}
+      <div class="row-label" style="margin-top:22px;display:flex;align-items:center"><span style="flex:1">${tr("celltypes")}</span><button class="btn small sec" data-a="newtype">+ Type</button></div>
       <div class="list">${typesHtml}</div>
-      ${allTypes.length > shownTypes.length || this._showAllTypes ? `<div class="foot"><button class="btn sec small" data-a="alltypes">${this._showAllTypes ? "Alleen types in gebruik" : `Alle ${allTypes.length} types tonen`}</button></div>` : ""}
-      <div class="hint" style="margin-top:14px">Wijzigingen worden direct opgeslagen in Home Assistant (sensor.mc3000_cellen) met een backup in /config/mc3000_cellen.json. De programma's rekenen met de waarden van het celtype; print, notitie en kleur zijn per cel.</div>`;
+      ${allTypes.length > shownTypes.length || this._showAllTypes ? `<div class="foot"><button class="btn sec small" data-a="alltypes">${this._showAllTypes ? tr("usedtypes") : tr("alltypesn", { n: allTypes.length })}</button></div>` : ""}
+      <div class="hint" style="margin-top:14px">${tr("savehint")}</div>`;
     const M = this._main;
     M.querySelectorAll("[data-f]").forEach((b) => b.addEventListener("click", () => { this._cellFilter = b.dataset.f; this._lastSig = ""; this._render(); }));
     M.querySelector('[data-a="newcell"]').addEventListener("click", () => this._editCell(null));
     M.querySelector('[data-a="alltypes"]')?.addEventListener("click", () => { this._showAllTypes = !this._showAllTypes; this._lastSig = ""; this._render(); });
     M.querySelector('[data-a="newtype"]').addEventListener("click", () => this._editType(null));
-    M.querySelector('[data-a="restore"]')?.addEventListener("click", async () => { await this._call("shell_command", "mc3000_db_restore", {}); this._toast("Backup teruggezet"); });
+    M.querySelector('[data-a="restore"]')?.addEventListener("click", async () => { await this._call("shell_command", "mc3000_db_restore", {}); this._toast(tr("restored")); });
     M.querySelectorAll("[data-star]").forEach((s) => s.addEventListener("click", async (e) => {
       e.stopPropagation();
       const d = this._db(); const id = s.dataset.star;
@@ -767,17 +758,17 @@ class Mc3000Card extends HTMLElement {
     const tOpts = Object.keys(db.types).sort((a, b) => db.types[a].name.localeCompare(db.types[b].name)).map((k) => `<option value="${esc(k)}" ${k === x.type ? "selected" : ""}>${esc(db.types[k].name)}</option>`).join("");
     const reps = id ? this._reports.filter((r) => r.cell?.id === id) : [];
     const html = `
-      <label class="f">Celtype</label><select class="in" data-k="type">${tOpts}</select>
-      <label class="f">Print (exacte tekst op de cel)</label><input class="in" data-k="print" value="${esc(x.print || "")}" placeholder="bv. INR18650HE4 LGDBHE41865 H17">
-      <label class="f">Notitie (herkomst)</label><textarea class="in" data-k="note" placeholder="bv. uit accupack Bosch 18V, 2019">${esc(x.note || "")}</textarea>
-      <label class="f">Kleur (dashboard en rapport)</label>
+      <label class="f">${tr("celltype")}</label><select class="in" data-k="type">${tOpts}</select>
+      <label class="f">${tr("print")}</label><input class="in" data-k="print" value="${esc(x.print || "")}" placeholder="${tr("ex_print")}">
+      <label class="f">${tr("note")}</label><textarea class="in" data-k="note" placeholder="${tr("ex_note")}">${esc(x.note || "")}</textarea>
+      <label class="f">${tr("colour")}</label>
       <div class="pal">${PALETTE.map((c) => `<span data-c="${c}" class="${c.toLowerCase() === (x.color || "").toLowerCase() ? "on" : ""}" style="background:${c}"></span>`).join("")}<input type="color" data-k="color" value="${esc(x.color || "#0090ff")}"></div>
-      <label class="f" style="display:flex;gap:8px;align-items:center;font-size:14px;color:var(--primary-text-color)"><input type="checkbox" data-k="fav" ${x.fav ? "checked" : ""}> ★ Favoriet (snel te kiezen op het overzicht)</label>
-      <div class="foot"><button class="btn" data-a="save">Opslaan</button>
-      ${isNew ? "" : `<button class="btn sec" data-a="split">Afsplitsen</button><button class="btn danger" data-a="del">Verwijderen</button>`}</div>
-      ${!isNew ? `<div class="hint" style="margin-top:8px">Afsplitsen maakt een nieuwe cel van hetzelfde type, bv. voor cellen uit een andere bron of met een iets andere print.</div>` : ""}
-      ${reps.length ? `<div class="sec-t">Rapporten van deze cel</div><div class="list">${reps.slice(0, 10).map((r) => `<div class="item" data-tag="${esc(r.tag)}" data-ch="${r.channel}"><div class="tx"><div class="t1">${esc(fmtDate(r.end))} · Ch${r.channel} · ${esc(r.program)}</div><div class="t2">${r.discharged_mah ?? "–"} mAh · ${r.soh_percent != null ? r.soh_percent + "%" : "–"}</div></div><span class="chip ${verdictClass(r.verdict)}">${esc(verdictShort(r.verdict))}</span></div>`).join("")}</div>` : ""}`;
-    this._openModal(isNew ? "Nieuwe cel" : "Cel bewerken", html, (b) => {
+      <label class="f" style="display:flex;gap:8px;align-items:center;font-size:14px;color:var(--primary-text-color)"><input type="checkbox" data-k="fav" ${x.fav ? "checked" : ""}>${tr("favlabel")}</label>
+      <div class="foot"><button class="btn" data-a="save">${tr("save")}</button>
+      ${isNew ? "" : `<button class="btn sec" data-a="split">${tr("split")}</button><button class="btn danger" data-a="del">${tr("delete")}</button>`}</div>
+      ${!isNew ? `<div class="hint" style="margin-top:8px">${tr("splithint")}</div>` : ""}
+      ${reps.length ? `<div class="sec-t">${tr("cellreports")}</div><div class="list">${reps.slice(0, 10).map((r) => `<div class="item" data-tag="${esc(r.tag)}" data-ch="${r.channel}"><div class="tx"><div class="t1">${esc(fmtDate(r.end))} · Ch${r.channel} · ${esc(r.program)}</div><div class="t2">${r.discharged_mah ?? "–"} mAh · ${r.soh_percent != null ? r.soh_percent + "%" : "–"}</div></div><span class="chip ${verdictClass(r.verdict)}">${esc(verdictShort(r.verdict))}</span></div>`).join("")}</div>` : ""}`;
+    this._openModal(isNew ? tr("newcell") : tr("editcell"), html, (b) => {
       let color = x.color || "#0090ff";
       const picker = b.querySelector('[data-k="color"]');
       b.querySelectorAll("[data-c]").forEach((s) => s.addEventListener("click", () => { color = s.dataset.c; picker.value = color; b.querySelectorAll("[data-c]").forEach((o) => o.classList.toggle("on", o === s)); }));
@@ -786,14 +777,14 @@ class Mc3000Card extends HTMLElement {
         note: b.querySelector('[data-k="note"]').value.trim(), color, fav: b.querySelector('[data-k="fav"]').checked });
       b.querySelector('[data-a="save"]').addEventListener("click", async () => {
         const d = this._db(); const v = read();
-        if (!v.type) { this._toast("Kies een celtype (maak er eerst een aan)"); return; }
-        d.cells[id || newId()] = v; await this._saveDb(d.types, d.cells); this._closeModal(); this._toast("Opgeslagen");
+        if (!v.type) { this._toast(tr("needtype")); return; }
+        d.cells[id || newId()] = v; await this._saveDb(d.types, d.cells); this._closeModal(); this._toast(tr("saved"));
       });
-      b.querySelector('[data-a="split"]')?.addEventListener("click", () => { const v = read(); this._closeModal(); this._editCell(null, { ...v, print: v.print, note: v.note ? v.note + " (afgesplitst)" : "afgesplitst" }); });
+      b.querySelector('[data-a="split"]')?.addEventListener("click", () => { const v = read(); this._closeModal(); this._editCell(null, { ...v, print: v.print, note: v.note ? `${v.note} (${tr("splitoff")})` : tr("splitoff") }); });
       b.querySelector('[data-a="del"]')?.addEventListener("click", async () => {
         const used = CH.filter((c) => this._s(`input_text.mc3000_ch${c}_cel`) === id);
-        if (!confirm(`Cel verwijderen?${used.length ? ` Staat nu op kanaal ${used.join(", ")}.` : ""} Rapporten blijven bestaan.`)) return;
-        const d = this._db(); delete d.cells[id]; await this._saveDb(d.types, d.cells); this._closeModal(); this._toast("Verwijderd");
+        if (!confirm(tr("confirmdel") + (used.length ? " " + tr("onchannel", { ch: used.join(", ") }) : "") + " " + tr("reportsstay"))) return;
+        const d = this._db(); delete d.cells[id]; await this._saveDb(d.types, d.cells); this._closeModal(); this._toast(tr("deleted"));
       });
       b.querySelectorAll("[data-tag]").forEach((el) => el.addEventListener("click", () => this._openReport(+el.dataset.ch, el.dataset.tag)));
     }, { dot: isNew ? null : x.color });
@@ -806,26 +797,26 @@ class Mc3000Card extends HTMLElement {
     const f = (k, label, type = "number", extra = "") => `<div><label class="f">${label}</label><input class="in" data-k="${k}" type="${type}" inputmode="${type === "number" ? "decimal" : "text"}" value="${esc(t[k] ?? "")}" ${extra}></div>`;
     const used = tk ? Object.values(db.cells).filter((x) => x.type === tk).length : 0;
     const html = `
-      ${f("name", "Naam (merk + type)", "text", 'placeholder="bv. Samsung INR18650-30Q"')}
-      <label class="f">Chemie (batterijtype lader)</label><select class="in" data-k="chem">${CHEMS.map((c) => `<option ${c === (t.chem || "LiIon") ? "selected" : ""}>${c}</option>`).join("")}</select>
-      <div class="two">${f("cap", "Nominale capaciteit (mAh)")}${f("chg_std", "Standaard laadstroom (mA)")}
-      ${f("dis_max", "Max. continue ontlaadstroom (A)")}${f("ir", "IR datasheet (mΩ, AC 1 kHz)")}
-      ${f("v_max", "Laadspanning (mV)")}${f("v_cut", "Ontlaadgrens (mV)")}${f("v_store", "Opslagspanning (mV)")}</div>
-      <div class="hint" style="margin-top:8px">Laden = min(standaard laadstroom, 0,5C, 2 A) · ontladen 0,2C · eindstroom C/20 · capaciteitslimiet 1,25× nominaal. Leeg laten = standaard voor de chemie.</div>
-      <div class="foot"><button class="btn" data-a="save">Opslaan</button>${isNew ? "" : `<button class="btn danger" data-a="del" ${used ? "disabled" : ""}>Verwijderen</button>`}</div>
-      ${used ? `<div class="hint">${used} cel(len) gebruiken dit type; verwijderen kan pas als die weg zijn.</div>` : ""}`;
-    this._openModal(isNew ? "Nieuw celtype" : esc(t.name), html, (b) => {
+      ${f("name", tr("name"), "text", `placeholder="${tr("ex_name")}"`)}
+      <label class="f">${tr("chemlabel")}</label><select class="in" data-k="chem">${CHEMS.map((c) => `<option ${c === (t.chem || "LiIon") ? "selected" : ""}>${c}</option>`).join("")}</select>
+      <div class="two">${f("cap", tr("f_cap"))}${f("chg_std", tr("f_std"))}
+      ${f("dis_max", tr("f_dis"))}${f("ir", tr("f_ir"))}
+      ${f("v_max", tr("f_vmax"))}${f("v_cut", tr("f_vcut"))}${f("v_store", tr("f_vsto"))}</div>
+      <div class="hint" style="margin-top:8px">${tr("typehint")}</div>
+      <div class="foot"><button class="btn" data-a="save">${tr("save")}</button>${isNew ? "" : `<button class="btn danger" data-a="del" ${used ? "disabled" : ""}>${tr("delete")}</button>`}</div>
+      ${used ? `<div class="hint">${used} ${tr("inuse")}</div>` : ""}`;
+    this._openModal(isNew ? tr("newtype") : esc(t.name), html, (b) => {
       b.querySelector('[data-a="save"]').addEventListener("click", async () => {
         const v = {};
         b.querySelectorAll("[data-k]").forEach((i) => { const k = i.dataset.k; v[k] = ["name", "chem"].includes(k) ? i.value.trim() : (i.value === "" ? null : Number(String(i.value).replace(",", "."))); });
-        if (!v.name || !v.cap) { this._toast("Naam en capaciteit zijn verplicht"); return; }
+        if (!v.name || !v.cap) { this._toast(tr("namereq")); return; }
         const d = this._db();
         let key = tk;
         if (!key) { key = slug(v.name); while (d.types[key]) key += "_2"; }
-        d.types[key] = v; await this._saveDb(d.types, d.cells); this._closeModal(); this._toast("Opgeslagen");
+        d.types[key] = v; await this._saveDb(d.types, d.cells); this._closeModal(); this._toast(tr("saved"));
       });
       b.querySelector('[data-a="del"]')?.addEventListener("click", async () => {
-        if (!confirm("Celtype verwijderen?")) return;
+        if (!confirm(tr("deltype"))) return;
         const d = this._db(); delete d.types[tk]; await this._saveDb(d.types, d.cells); this._closeModal();
       });
     });
@@ -845,32 +836,32 @@ class Mc3000Card extends HTMLElement {
       let extra = "";
       if (P.key === "kwaliteit" && q) {
         const st = [
-          ["Laden (1/2)", `CC/CV ${(q.chg / 1000).toFixed(2)} A tot ${(q.vmax / 1000).toFixed(2)} V, stop bij ${q.endc} mA`],
-          ["Rust 30 min", "spanning direct na laden en na rust (terugval)"],
-          ["Capaciteit meten", `0,2C = ${(q.dis / 1000).toFixed(2)} A tot ${(q.vcut / 1000).toFixed(2)} V`],
-          ["Rust 30 min", "herstelspanning van de lege cel"],
-          ["Laden (2/2)", "van leeg tot vol: laad/ontlaadverhouding"],
-          ["Rust 30 min", "cel op rusttemperatuur, volle OCV"],
-          ["IR-test", "1 A, 15 s stabiel, bij volle cel (vergelijkbaar tussen cellen)"],
-          ["Opslagspanning", `${(q.vsto / 1000).toFixed(2)} V`],
-          ...(zo ? [["Rust 1 u", "beginspanning vastleggen"], ["Zelfontlading 24 u", "daling in mV: ≤10 goed, >20 lekstroom"]] : []),
-          ["Rapport", "grafiek, oordeel en verklaring op GitHub en hier"],
+          [tr("stage.laden1"), tr("ccv", { a: (q.chg / 1000).toFixed(2), v: (q.vmax / 1000).toFixed(2), e: q.endc })],
+          [tr("st.rest30"), tr("st.rest30a")],
+          ["Capaciteit meten", tr("cap02", { a: (q.dis / 1000).toFixed(2), v: (q.vcut / 1000).toFixed(2) })],
+          [tr("st.rest30"), tr("st.rest30b")],
+          [tr("stage.laden2"), tr("st.charge2")],
+          [tr("st.rest30"), tr("st.rest30c")],
+          ["IR-test", tr("st.ir")],
+          [tr("storagevoltage"), `${(q.vsto / 1000).toFixed(2)} V`],
+          ...(zo ? [[tr("st.rest1h"), tr("st.rest1hd")], ["Zelfontlading 24 u", tr("st.sdd")]] : []),
+          ["Rapport", tr("st.report")],
         ];
-        extra = `<div class="sec-t">Stappen</div><div class="steps">${st.map((s, i) => `<div class="step"><div class="bul">${i + 1}</div><div><div class="sn">${esc(s[0])}</div><div class="sd">${esc(s[1])}</div></div></div>`).join("")}</div>
-          <label class="f" style="display:flex;gap:8px;align-items:center;font-size:14px;color:var(--primary-text-color)"><input type="checkbox" data-a="zo" ${zo ? "checked" : ""}> Zelfontlading meten (1 u + 24 u)</label>
-          <div class="sec-t">Bij een fout</div><ul class="rs">
-            <li><b>Temperatuur</b> (lader of ESP-noodstop): afkoelen tot 32 °C, stap hervatten met 25% minder stroom (max. 2×).</li>
-            <li><b>Tijdslimiet</b>: 15 min pauze en de stap hervatten; tweede keer: stap als klaar beschouwen en door.</li>
-            <li><b>Capacity protection</b>: niet verder laden (verdacht), wel rust- en zelfontladingstest en daarna opslagspanning.</li>
-            <li><b>Voeding</b> (ingangsspanning): 15 min pauze en hervatten (max. 2×).</li>
-            <li><b>Onderbreking, kortsluiting, ompoling, cel verwijderd</b>: test afbreken, rapport met verklaring.</li></ul>`;
+        extra = `<div class="sec-t">${tr("steps")}</div><div class="steps">${st.map((s, i) => `<div class="step"><div class="bul">${i + 1}</div><div><div class="sn">${esc(s[0])}</div><div class="sd">${esc(s[1])}</div></div></div>`).join("")}</div>
+          <label class="f" style="display:flex;gap:8px;align-items:center;font-size:14px;color:var(--primary-text-color)"><input type="checkbox" data-a="zo" ${zo ? "checked" : ""}>${tr("selfcheck2")}</label>
+          <div class="sec-t">${tr("onfault")}</div><ul class="rs">
+            <li>${tr("f.temp")}</li>
+            <li>${tr("f.time")}</li>
+            <li>${tr("f.capprot")}</li>
+            <li>${tr("f.supply")}</li>
+            <li>${tr("f.abort")}</li></ul>`;
       }
-      return `<div class="prog"><div class="ph"><ha-icon icon="${P.icon}"></ha-icon><div class="pt">${esc(P.name)}</div>${P.best ? `<span class="best">aanbevolen</span>` : ""}</div>
-        <p>${esc(P.desc)}</p>${q ? `<div class="hint" style="margin-bottom:6px">Duur ${esc(duration(P.key, q))}</div>${this._paramKv(P.key, q)}` : `<div class="hint">Kies een cel om de waarden te zien.</div>`}${extra}</div>`;
+      return `<div class="prog"><div class="ph"><ha-icon icon="${P.icon}"></ha-icon><div class="pt">${esc(P.name)}</div>${P.best ? `<span class="best">${tr("recommended")}</span>` : ""}</div>
+        <p>${esc(P.desc)}</p>${q ? `<div class="hint" style="margin-bottom:6px">${esc(tr("duration", { d: duration(P.key, q) }))}</div>${this._paramKv(P.key, q)}` : `<div class="hint">${tr("pickforvalues")}</div>`}${extra}</div>`;
     }).join("");
     this._main.innerHTML = `
-      <div class="box" style="margin-bottom:12px"><label class="f" style="margin-top:0">Waarden voor cel</label><select class="in" data-a="cell">${opts}</select>
-      <div class="hint" style="margin-top:8px">Alle programma's gebruiken temperatuurgrens 45 °C op de lader en de ESP-noodstop (${esc(this._s("number.skyrc_mc3000_safety_max_channel_temperature") || "47")} °C). Starten doe je op het Overzicht via de programmaknop onder een kanaal.</div></div>
+      <div class="box" style="margin-bottom:12px"><label class="f" style="margin-top:0">${tr("valuesfor")}</label><select class="in" data-a="cell">${opts}</select>
+      <div class="hint" style="margin-top:8px">${esc(tr("templimits", { t: this._s("number.skyrc_mc3000_safety_max_channel_temperature") || "47" }))}</div></div>
       ${cards}`;
     this._main.querySelector('[data-a="cell"]')?.addEventListener("change", (e) => { this._progCell = e.target.value; this._lastSig = ""; this._render(); });
     this._main.querySelector('[data-a="zo"]')?.addEventListener("change", (e) =>
@@ -881,6 +872,6 @@ class Mc3000Card extends HTMLElement {
 if (!customElements.get("mc3000-card")) {
   customElements.define("mc3000-card", Mc3000Card);
   window.customCards = window.customCards || [];
-  window.customCards.push({ type: "mc3000-card", name: "SkyRC MC3000", description: "Overzicht, celdatabase en programma's van de MC3000" });
+  window.customCards.push({ type: "mc3000-card", name: "SkyRC MC3000", description: tr("desc_card") });
   console.info(`%c MC3000-CARD %c ${VERSION} `, "background:#e5484d;color:#fff;border-radius:3px 0 0 3px", "background:#333;color:#fff;border-radius:0 3px 3px 0");
 }

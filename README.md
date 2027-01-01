@@ -77,7 +77,7 @@ The ESP keeps a temperature emergency stop (default 47 °C) independent of HA.
    |---|---|
    | `ha/packages/mc3000.yaml` | `/config/packages/mc3000.yaml` (packages must be enabled) |
    | `ha/custom_templates/mc3000.jinja` | `/config/custom_templates/mc3000.jinja` |
-   | `ha/www/mc3000-card.js`, `ha/www/rapporten-live.html` | `/config/www/mc3000/` |
+   | `ha/www/mc3000-card.js`, `ha/www/mc3000-i18n.js`, `ha/www/rapporten-live.html` | `/config/www/mc3000/` |
    | `tools/ha_report.py` | `/config/py_scripts/mc3000_report.py` |
    | `tools/build_reports_page.py` | `/config/py_scripts/build_reports_page.py` |
 
