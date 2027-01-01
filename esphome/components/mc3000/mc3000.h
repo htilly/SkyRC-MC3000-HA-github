@@ -192,6 +192,9 @@ class Mc3000Hub : public esphome::ble_client::BLEClientNode, public PollingCompo
   ApplyJob job_;
   bool job_active_{false};
   ApplyStep step_{ApplyStep::STOP};
+
+  // Set when the charger acknowledged CMD_SET_PROGRAM for a channel.
+  bool program_acked_[::mc3000_protocol::CHANNEL_COUNT] = {false, false, false, false};
   uint32_t step_ms_{0};        // when the current step began / its command was sent
   uint32_t job_ms_{0};         // when the current job began
   uint32_t last_req_ms_{0};    // last channel-data request we sent for the job

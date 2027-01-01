@@ -123,10 +123,16 @@ void Mc3000Hub::handle_reply_(const uint8_t *data, size_t len) {
     if (::mc3000_protocol::decodeVersionInfo(data, len, this->version_))
       this->has_version_ = true;
   }
-  // CMD_START_CHARGE / CMD_STOP_CHARGE / CMD_SET_PROGRAM acks: no extra
-  // action needed here - the next channel-data poll will reflect the new
-  // status/program via the normal publish_channel_() path above.
+  else if (command == ::mc3000_protocol::CMD_SET_PROGRAM) {
+    // The charger echoes the channel mask once it has received both halves.
+    for (uint8_t i = 0; i < ::mc3000_protocol::CHANNEL_COUNT; i++)
+      if (data[2] & ::mc3000_protocol::channelBit(i))
+        this->program_acked_[i] = true;
+  }
+  // CMD_START_CHARGE / CMD_STOP_CHARGE acks: the next channel-data poll
+  // reflects the new status.
 }
+
 
 void Mc3000Hub::publish_channel_(uint8_t idx) {
   if (idx >= ::mc3000_protocol::CHANNEL_COUNT || !this->has_channel_[idx])
@@ -512,6 +518,16 @@ void Mc3000Hub::process_apply_() {
 
     case ApplyStep::VERIFY_PROGRAM: {
       const uint32_t age = now - this->step_ms_;
+      if (!this->program_acked_[idx]) {
+        if (age < PROGRAM_VERIFY_MS)
+          break;
+        if (this->prog_attempt_ < this->max_attempts_) {
+          this->set_step_(ApplyStep::PROGRAM);
+        } else {
+          this->finish_job_(false, "NIET toegepast - programma niet bevestigd door lader");
+        }
+        break;
+      }
       if (this->job_.fast) {
         // No read-back: start shortly after the program, check later.
         if (age >= FAST_PROGRAM_MS) {
@@ -637,6 +653,7 @@ void Mc3000Hub::set_program(uint8_t channel_1based, const ::mc3000_protocol::Cha
   uint8_t mask = ::mc3000_protocol::channelBit(idx_(channel_1based));
   uint8_t packet1[::mc3000_protocol::PACKET_SIZE];
   uint8_t packet2[::mc3000_protocol::PACKET_SIZE];
+  this->program_acked_[idx_(channel_1based)] = false;
   ::mc3000_protocol::buildSetProgramPackets(program, mask, packet1, packet2);
   this->write_packet_(packet1, sizeof(packet1));
   // The two halves belong together: the charger discards the program when
