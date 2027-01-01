@@ -229,8 +229,8 @@ async def test_channels_take_turns(mc) -> None:
 
 @pytest.mark.parametrize(
     ("program", "name"),
-    [("laden", "Laden"), ("ontladen", "Ontladen"), ("opslag", "Opslag"),
-     ("cyclus", "Cyclus"), ("refresh", "Refresh")],
+    [("laden", "Charge"), ("ontladen", "Discharge"), ("opslag", "Storage"),
+     ("cyclus", "Cycle"), ("refresh", "Refresh")],
 )  # fmt: skip
 async def test_single_program_makes_report(mc, program, name) -> None:
     """Also programs of one step get a report and a notification."""

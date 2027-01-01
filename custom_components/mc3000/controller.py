@@ -38,7 +38,7 @@ from homeassistant.helpers.start import async_at_started
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
-from . import sequence as seq
+from . import report_texts, sequence as seq
 from .const import CHANNELS, DOMAIN, ESP
 from .messages import message
 from .notifications import async_notify
@@ -50,11 +50,6 @@ _LOGGER = logging.getLogger(__name__)
 ACTIVE = ("Charging", "Discharging", "Paused")
 OFFLINE = ("unavailable", "unknown")
 SINGLE = "enkel"  # stage of a program that is one charger run
-PROGRAM_NAMES = {
-    "kwaliteit": "Kwaliteitstest", "capaciteit": "Capaciteitstest", "laden": "Laden",
-    "ontladen": "Ontladen", "opslag": "Opslag", "cyclus": "Cyclus", "refresh": "Refresh",
-    "ir": "IR-test",
-}  # fmt: skip
 
 STANDBY_TIMEOUT = 20
 START_TIMEOUT = 90
@@ -521,9 +516,18 @@ class Controller:
             return
         result = self.hass.states.get(f"sensor.{ESP}_program_apply_result")
         reason = error or (result.state if result else "unknown")
+        language = self.hass.config.language
         await self._go(
             ch,
-            seq.Finish(f"Stopped (stap {name} niet gestart: {reason})", aborted=True),
+            seq.Finish(
+                report_texts.text(
+                    language,
+                    "not_started",
+                    stage=report_texts.stage_name(language, name),
+                    reason=reason,
+                ),
+                aborted=True,
+            ),
         )
 
     async def _single_ir(self, ch: int) -> None:
@@ -576,16 +580,18 @@ class Controller:
         test = chan.program in seq.TEST_PROGRAMS
         started = test or chan.phase == "decided"
         end = dt_util.utcnow()
+        language = self.hass.config.language
         measured = [f"{k}={v}" for k, v in chan.data.items()]
         if chan.notes:
-            measured.append("notes=" + "|".join(chan.notes))
+            notes = [report_texts.note_text(language, note) for note in chan.notes]
+            measured.append("notes=" + "|".join(notes))
         if chan.log:
             measured.append("log=" + "|".join(chan.log))
         report = {
             "channel": ch,
             "start": dt_util.as_local(dt_util.utc_from_timestamp(chan.started)),
             "end": dt_util.as_local(end + timedelta(seconds=1)),
-            "program": PROGRAM_NAMES[chan.program],
+            "program": report_texts.program_name(language, chan.program),
             "outcome": finish.outcome,
             "cell": chan.test_cell,
             "extra": ";".join(measured),

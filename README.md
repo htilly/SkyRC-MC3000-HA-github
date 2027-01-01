@@ -7,8 +7,9 @@ voltage, live charts and a report with a verdict for every test.
 
 ![Dashboard on a phone: overview, live chart, report, cell database](docs/screenshots/hero.png)
 
-> The page is in English, Swedish or Dutch and follows your Home Assistant language. The screenshots and the report
-> texts are in Dutch.
+> The page is in English, Swedish or Dutch and follows your Home Assistant language. So do new reports;
+> after a change of language, the action `mc3000.rebuild_reports` redoes the existing ones, as long as the recorder still
+> has their measurements. The screenshots are in Dutch.
 
 ## What you get
 

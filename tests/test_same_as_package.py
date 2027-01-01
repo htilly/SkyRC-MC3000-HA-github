@@ -190,6 +190,7 @@ async def run(
     event: Callable[[int, str], str],
 ) -> dict:
     """Run a program; event(n, stage) says what happens at each step."""
+    hass.config.language = "nl"  # the package only has Dutch texts
     charger = Charger(hass, freezer)
     await engine.setup(self_discharge)
     charger.connect()

@@ -28,6 +28,62 @@ import subprocess
 import sys
 from pathlib import Path
 
+# Texts of the page; this file also runs on its own in a GitHub workflow.
+TEXTS = {
+    "en": {
+        "title": "SkyRC MC3000 - Measurement History", "count": "{n} measurement(s)", "generated": "generated {t}",
+        "github": "delete a measurement by deleting its release on GitHub (this page regenerates automatically)",
+        "table": "Table", "per_battery": "Per battery", "empty": "No measurements yet.",
+        "delete": "Delete measurement", "confirm": "Delete this measurement?",
+        "confirm2": "The report will be permanently deleted.",
+        "deleting": "Deleting and rebuilding the page... (up to ~45 s)", "failed": "Delete failed: ",
+        "start": "Start", "end": "End", "battery": "Battery", "program": "Program", "ch": "Ch", "status": "Status",
+        "soh": "SOH", "capacity": "Capacity (mAh)", "resistance": "Resistance (mΩ, peak)", "temp": "Temp (°C, peak)",
+        "cycles": "Cycles", "conclusion": "Conclusion", "why": "Why it ended", "incomplete": "incomplete discharge",
+        "no_reading": "no reading", "no_details": "No chart or analysis for this (older) measurement.",
+        "good": "Good", "fair": "Fair", "warn": "Weak", "bad": "Bad / discard", "unk": "Undetermined",
+        "hint": "Undetermined (points to: {v})",
+    },
+    "sv": {
+        "title": "SkyRC MC3000 - Mäthistorik", "count": "{n} mätning(ar)", "generated": "skapad {t}",
+        "github": "ta bort en mätning genom att ta bort dess release på GitHub (sidan byggs om automatiskt)",
+        "table": "Tabell", "per_battery": "Per batteri", "empty": "Inga mätningar ännu.",
+        "delete": "Ta bort mätning", "confirm": "Ta bort den här mätningen?",
+        "confirm2": "Rapporten tas bort permanent.",
+        "deleting": "Tar bort och bygger om sidan... (upp till ~45 s)", "failed": "Det gick inte att ta bort: ",
+        "start": "Start", "end": "Slut", "battery": "Batteri", "program": "Program", "ch": "Kanal", "status": "Status",
+        "soh": "SOH", "capacity": "Kapacitet (mAh)", "resistance": "Resistans (mΩ, topp)", "temp": "Temp (°C, topp)",
+        "cycles": "Cykler", "conclusion": "Slutsats", "why": "Varför det slutade",
+        "incomplete": "ofullständig urladdning", "no_reading": "ingen mätning",
+        "no_details": "Inget diagram eller analys för den här (äldre) mätningen.",
+        "good": "Bra", "fair": "Godkänd", "warn": "Svag", "bad": "Dålig / kassera", "unk": "Obestämt",
+        "hint": "Obestämt (pekar mot: {v})",
+    },
+    "nl": {
+        "title": "SkyRC MC3000 - Meetgeschiedenis", "count": "{n} meting(en)", "generated": "gemaakt {t}",
+        "github": "verwijder een meting door de release op GitHub te verwijderen (deze pagina wordt dan vernieuwd)",
+        "table": "Tabel", "per_battery": "Per batterij", "empty": "Nog geen metingen.",
+        "delete": "Meting verwijderen", "confirm": "Meting verwijderen?",
+        "confirm2": "Het rapport wordt definitief verwijderd.",
+        "deleting": "Verwijderen en pagina opnieuw opbouwen... (tot ~45 s)", "failed": "Verwijderen mislukt: ",
+        "start": "Start", "end": "Einde", "battery": "Batterij", "program": "Programma", "ch": "Kanaal",
+        "status": "Status", "soh": "SOH", "capacity": "Capaciteit (mAh)", "resistance": "Weerstand (mΩ, piek)",
+        "temp": "Temp (°C, piek)", "cycles": "Cycli", "conclusion": "Conclusie", "why": "Verklaring resultaat",
+        "incomplete": "onvolledige ontlading", "no_reading": "geen meting",
+        "no_details": "Geen grafiek of analyse voor deze (oudere) meting.",
+        "good": "Goed", "fair": "Redelijk", "warn": "Matig", "bad": "Slecht / afkeuren", "unk": "Onbepaald",
+        "hint": "Onbepaald (aanwijzing: {v})",
+    },
+}
+LANGUAGE = "en"  # set by build_page()
+
+
+def tr(key: str, **values) -> str:
+    """Text of the page in its language."""
+    text = TEXTS[LANGUAGE][key]
+    return text.format(**values) if values else text
+
+
 JSON_BLOCK_RE = re.compile(r"```json\s*(\{.*?\})\s*```", re.DOTALL)
 
 
@@ -68,10 +124,10 @@ def extract_data(release: dict) -> dict | None:
 
 
 PAGE_TEMPLATE = """<!doctype html>
-<html lang="en">
+<html lang="%(lang)s">
 <head>
 <meta charset="utf-8">
-<title>SkyRC MC3000 - Measurement History</title>
+<title>%(title)s</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
   :root {
@@ -139,13 +195,13 @@ PAGE_TEMPLATE = """<!doctype html>
 </head>
 <body>
 <header>
-  <h1>SkyRC MC3000 - Measurement History</h1>
-  <div class="sub">%(count)d measurement(s) - generated %(generated)s - delete a measurement by deleting its release on GitHub (this page regenerates automatically)</div>
+  <h1>%(title)s</h1>
+  <div class="sub">%(sub)s</div>
 </header>
 <main>
   <div class="tabs">
-    <button class="tab active" data-view="table">Table</button>
-    <button class="tab" data-view="battery">Per battery</button>
+    <button class="tab active" data-view="table">%(table)s</button>
+    <button class="tab" data-view="battery">%(per_battery)s</button>
   </div>
 
   <div class="view active" id="view-table">
@@ -158,6 +214,7 @@ PAGE_TEMPLATE = """<!doctype html>
 </main>
 <div class="toast" id="toast"></div>
 <script>
+  var TXT = %(js_texts)s;
   // Delete support only when served by Home Assistant (same origin as the HA
   // frontend): use the parent dashboard's live connection, else the stored
   // HA login token for a plain REST call.
@@ -187,14 +244,14 @@ PAGE_TEMPLATE = """<!doctype html>
   document.querySelectorAll('.del').forEach(function (btn) {
     btn.addEventListener('click', function () {
       var tag = btn.dataset.tag;
-      if (!confirm('Meting verwijderen?\\n\\n' + tag + '\\n\\nHet rapport wordt definitief verwijderd.')) return;
+      if (!confirm(TXT.confirm + '\\n\\n' + tag + '\\n\\n' + TXT.confirm2)) return;
       document.querySelectorAll('tr[data-tag="' + tag + '"]').forEach(function (r) { r.classList.add('deleting'); });
-      toast('Verwijderen en pagina opnieuw opbouwen... (tot ~45 s)');
+      toast(TXT.deleting);
       callDelete(tag).then(function () {
         location.replace(location.pathname + '?t=' + Date.now());
       }, function (err) {
         document.querySelectorAll('tr[data-tag="' + tag + '"]').forEach(function (r) { r.classList.remove('deleting'); });
-        toast('Verwijderen mislukt: ' + err.message);
+        toast(TXT.failed + err.message);
       });
     });
   });
@@ -245,7 +302,7 @@ def delete_cell(e: dict) -> str:
     tag = e.get("tag", "")
     if not tag:
         return '<td class="ha-only"></td>'
-    return (f'<td class="ha-only"><button class="del" data-tag="{tag}" title="Meting verwijderen">'
+    return (f'<td class="ha-only"><button class="del" data-tag="{tag}" title="{tr("delete")}">'
             f"{TRASH_SVG}</button></td>")
 
 
@@ -262,7 +319,7 @@ def capacity_cell(e: dict) -> str:
     cap = e.get("capacity_mah")
     if full_discharge(e):
         return f"{cap}"
-    return f'{cap} <span class="muted">(incomplete discharge)</span>'
+    return f'{cap} <span class="muted">({tr("incomplete")})</span>'
 
 
 # The charger sends 65535 when it has no IR reading. TEMPORARY display-side
@@ -296,7 +353,7 @@ def flag_cell(e: dict) -> str:
 def shared_cells(e: dict) -> str:
     resistance = e.get("resistance_max_mohm", e.get("resistance_mohm", 0))
     if resistance is None or resistance >= IR_INVALID:
-        resistance = '<span class="muted">geen meting</span>'
+        resistance = f'<span class="muted">{tr("no_reading")}</span>'
     temp = e.get("temp_max_c", e.get("temp_c", 0))
     return (
         f"<td class=\"{status_class(e['status'])}\">{e['status']}{flag_cell(e)}</td>"
@@ -315,12 +372,30 @@ def md_inline(text: str) -> str:
     return re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", text)
 
 
+OLD_VERDICTS = {"goed": "good", "redelijk": "fair", "matig": "warn", "slecht": "bad"}
+
+
+def verdict_code(e: dict) -> tuple[str, str | None]:
+    """Verdict and warning sign; reports from before the translation only have
+    the Dutch text, e.g. "Onbepaald (aanwijzing: matig)"."""
+    if e.get("verdict_code") in TEXTS["en"]:
+        return e["verdict_code"], e.get("verdict_hint")
+    v = str(e.get("verdict")).lower()
+    code = next((c for word, c in OLD_VERDICTS.items() if v.startswith(word)), "unk")
+    hint = next((c for word, c in OLD_VERDICTS.items() if f": {word}" in v), None) if code == "unk" else None
+    return code, hint
+
+
+def verdict_label(e: dict) -> str:
+    code, hint = verdict_code(e)
+    return tr("hint", v=tr(hint).lower()) if hint else tr(code)
+
+
 def verdict_cell(e: dict) -> str:
-    v = e.get("verdict")
-    if not v:
+    if not e.get("verdict"):
         return "<td>-</td>"
-    cls = "v-goed" if v.startswith("Goed") else ("v-slecht" if v.startswith(("Slecht", "Matig")) else "")
-    return f'<td class="verdict {cls}">{html.escape(v)}</td>'
+    cls = {"good": "v-goed", "warn": "v-slecht", "bad": "v-slecht"}.get(verdict_code(e)[0], "")
+    return f'<td class="verdict {cls}">{html.escape(verdict_label(e))}</td>'
 
 
 def detail_row(e: dict, colspan: int) -> str:
@@ -331,19 +406,26 @@ def detail_row(e: dict, colspan: int) -> str:
     if e.get("tag") and svg_path.is_file():
         parts.append(svg_path.read_text(encoding="utf-8"))
     if e.get("verdict"):
-        parts.append(f"<h3>Conclusie: {html.escape(e['verdict'])}</h3><ul>"
+        parts.append(f"<h3>{tr('conclusion')}: {html.escape(verdict_label(e))}</h3><ul>"
                      + "".join(f"<li>{md_inline(r)}</li>" for r in e.get("verdict_reasons") or []) + "</ul>")
     if e.get("explanation"):
-        parts.append(f"<h3>Verklaring resultaat ({html.escape(e['status'])})</h3><ul>"
+        parts.append(f"<h3>{tr('why')} ({html.escape(e['status'])})</h3><ul>"
                      + "".join(f"<li>{md_inline(r)}</li>" for r in e["explanation"]) + "</ul>")
     if not parts:
-        parts.append('<span class="muted">Geen grafiek of analyse voor deze (oudere) meting.</span>')
+        parts.append(f'<span class="muted">{tr("no_details")}</span>')
     return f'<tr class="detail" data-tag="{e.get("tag", "")}"><td colspan="{colspan}">{"".join(parts)}</td></tr>'
+
+
+def table_head(*first: str) -> str:
+    """Column titles: the given ones and those of shared_cells() and verdict_cell()."""
+    keys = (*first, "status", "soh", "capacity", "resistance", "temp", "cycles", "conclusion")
+    return ("<table><thead><tr>" + "".join(f"<th>{tr(k)}</th>" for k in keys)
+            + '<th class="ha-only"></th></tr></thead><tbody>')
 
 
 def render_table(entries: list[dict]) -> str:
     if not entries:
-        return '<div class="empty">No measurements yet.</div>'
+        return f'<div class="empty">{tr("empty")}</div>'
     rows = []
     for i, e in enumerate(entries):
         rows.append(
@@ -355,17 +437,13 @@ def render_table(entries: list[dict]) -> str:
             "</tr>" + detail_row(e, 13)
         )
     return (
-        "<table><thead><tr>"
-        "<th>Start</th><th>End</th><th>Battery</th><th>Program</th><th>Ch</th>"
-        "<th>Status</th><th>SOH</th><th>Capacity (mAh)</th><th>Resistance (mΩ, peak)</th>"
-        "<th>Temp (°C, peak)</th><th>Cycles</th><th>Conclusie</th><th class=\"ha-only\"></th>"
-        "</tr></thead><tbody>" + "".join(rows) + "</tbody></table>"
+        table_head("start", "end", "battery", "program", "ch") + "".join(rows) + "</tbody></table>"
     )
 
 
 def render_by_battery(entries: list[dict]) -> str:
     if not entries:
-        return '<div class="empty">No measurements yet.</div>'
+        return f'<div class="empty">{tr("empty")}</div>'
     groups: dict[str, list[dict]] = {}
     for e in entries:
         groups.setdefault(e["battery"], []).append(e)
@@ -382,25 +460,31 @@ def render_by_battery(entries: list[dict]) -> str:
                 "</tr>" + detail_row(e, 12)
             )
         table = (
-            "<table><thead><tr>"
-            "<th>Start</th><th>End</th><th>Program</th><th>Ch</th>"
-            "<th>Status</th><th>SOH</th><th>Capacity (mAh)</th><th>Resistance (mΩ, peak)</th>"
-            "<th>Temp (°C, peak)</th><th>Cycles</th><th>Conclusie</th><th class=\"ha-only\"></th>"
-            "</tr></thead><tbody>" + "".join(rows) + "</tbody></table>"
+            table_head("start", "end", "program", "ch") + "".join(rows) + "</tbody></table>"
         )
         sections.append(f'<div class="battery-group"><h2>{battery}</h2>{table}</div>')
     return "".join(sections)
 
 
-def build_page(entries: list[dict]) -> str:
+def build_page(entries: list[dict], language: str = "en", local: bool = False) -> str:
     """The whole page for a list of report entries (newest first). Also used by
     ha_report.py for local report storage (entries from local JSON files)."""
+    global LANGUAGE
     import datetime
+    LANGUAGE = language if language in TEXTS else "en"
     for e in entries:
         e.setdefault("html_url", e.get("url") or "#")
+    sub = [tr("count", n=len(entries)),
+           tr("generated", t=datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC"))]
+    if not local:
+        sub.append(tr("github"))
     return PAGE_TEMPLATE % {
-        "count": len(entries),
-        "generated": datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%M UTC"),
+        "lang": LANGUAGE,
+        "title": tr("title"),
+        "sub": " - ".join(sub),
+        "table": tr("table"),
+        "per_battery": tr("per_battery"),
+        "js_texts": json.dumps({k: tr(k) for k in ("confirm", "confirm2", "deleting", "failed")}),
         "table_html": render_table(entries),
         "battery_html": render_by_battery(entries),
     }
@@ -416,7 +500,8 @@ def main():
     # batch lines up with one pass of the row colour gradient.
     entries.sort(key=lambda e: (e["start"][:16], -int(e.get("channel", 0))), reverse=True)
 
-    html = build_page(entries)
+    # Same language as the newest report: Home Assistant's when it was made
+    html = build_page(entries, entries[0].get("language", "en") if entries else "en")
     (out_dir / "index.html").write_text(html, encoding="utf-8")
     print(f"Wrote {out_dir / 'index.html'} with {len(entries)} measurement(s).")
 
