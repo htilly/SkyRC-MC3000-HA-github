@@ -49,7 +49,7 @@ voltage, live charts and a report with a verdict for every test.
 ```
 
 - `firmware/` – standalone PlatformIO firmware used to reverse-engineer and verify the BLE protocol (serial console).
-- `esphome/` – the ESPHome external component (`components/mc3000`) and device config.
+- `esphome/` – the ESPHome external component (`components/mc3000`) and device configs, one of them with a camera.
 - `custom_components/mc3000/` – the Home Assistant integration: page and card, cell database, test programs, reports.
 - `ha/` – optional: example dashboard and GitHub report settings, see [ha/README.md](ha/README.md).
 - `tools/` – stand-alone helpers from before the integration.
@@ -68,6 +68,12 @@ You need an ESP32 with Bluetooth LE (developed on an ESP32-C6 DevKitC-1) within 
    `sensor.skyrc_mc3000_ch1_voltage`, `select.skyrc_mc3000_program_mode`, …
 
 The ESP keeps a temperature emergency stop (default 47 °C) independent of HA.
+
+**With a camera (optional, experimental).** `esphome/SkyRC-MC3000-camera.yaml` runs the charger control and an OV7670
+camera on one ESP32-S3-N16R8. Copy it next to `SkyRC-MC3000.yaml`, wire the camera as described in the file and flash
+this config instead. It adds a camera entity to the device. So far it only shows a picture: nothing recognises the
+cells yet, and it has not been tested while charging. Pictures are only taken when something asks for one, so do not
+leave the live view open during a charge.
 
 ### 2. Home Assistant integration
 

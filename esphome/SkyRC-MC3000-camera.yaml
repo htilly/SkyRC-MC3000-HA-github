@@ -1,0 +1,54 @@
+# SkyRC MC3000 charger control plus a camera on one board:
+# ESP32-S3-N16R8 (16 MB flash, 8 MB octal PSRAM) + OV7670 without FIFO.
+#
+# Everything for the charger comes from SkyRC-MC3000.yaml, which must be in the
+# same folder; this file swaps the board and adds the camera. It uses the same
+# secrets.yaml.
+#
+# OV7670 wiring besides the pins below: 3.3V -> 3V3 (never 5 V), DGND -> GND,
+# RET/RESET -> 3V3, PWDN -> GND.
+
+packages:
+  charger: !include SkyRC-MC3000.yaml
+
+esp32:
+  board: esp32-s3-devkitc-1
+  variant: esp32s3
+  flash_size: 16MB
+
+psram:
+  mode: octal
+  speed: 80MHz
+
+external_components:
+  # Patched copy of ESPHome's esp32_camera, see its README.md: the original
+  # crashes with an OV7670.
+  - source:
+      type: git
+      url: https://github.com/htilly/SkyRC-MC3000-HA-github
+      ref: 6926c352d8403c9354f8233cf811faf2734beff2
+    components: [esp32_camera]
+    refresh: never
+
+# Pictures are only taken on request: converting them to JPEG holds up the loop
+# that watches the charger. The first picture after a pause can be badly
+# exposed, so take two and use the second.
+esp32_camera:
+  name: "Slots"
+  i2c_pins:
+    scl: GPIO4
+    sda: GPIO5
+  vsync_pin: GPIO6
+  href_pin: GPIO7
+  pixel_clock_pin: GPIO15
+  external_clock:
+    pin: GPIO16
+    frequency: 10MHz
+  #            D0      D1      D2      D3      D4     D5     D6      D7
+  data_pins: [GPIO13, GPIO12, GPIO11, GPIO10, GPIO9, GPIO8, GPIO18, GPIO17]
+  # The OV7670 has no JPEG of its own, the ESP32 converts each picture.
+  pixel_format: RGB565
+  jpeg_quality: 10
+  resolution: 640x480
+  max_framerate: 1 fps
+  idle_framerate: 0 fps
