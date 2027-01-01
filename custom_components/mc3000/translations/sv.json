@@ -1,0 +1,224 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "SkyRC MC3000",
+        "description": "Lägger till MC3000-sidan i sidomenyn, kör testprogrammen och sparar rapporterna i Home Assistant. Välj vilka telefoner som får en notis när ett program är klart. Utan val visas meddelandet i Home Assistant.",
+        "data": {
+          "notify_entities": "Telefoner som får notiser"
+        }
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "SkyRC MC3000",
+        "description": "Lägger till MC3000-sidan i sidomenyn, kör testprogrammen och sparar rapporterna i Home Assistant. Välj vilka telefoner som får en notis när ett program är klart. Utan val visas meddelandet i Home Assistant.",
+        "data": {
+          "notify_entities": "Telefoner som får notiser"
+        }
+      }
+    }
+  },
+  "services": {
+    "start_program": {
+      "name": "Starta program",
+      "description": "Startar ett program på en kanal med värdena för den valda cellen.",
+      "fields": {
+        "channel": {
+          "name": "Kanal",
+          "description": "Laddarens fack, 1 till 4."
+        },
+        "program": {
+          "name": "Program",
+          "description": "Programmet som ska startas."
+        }
+      }
+    },
+    "stop_program": {
+      "name": "Stoppa program",
+      "description": "Stoppar kanalen och avslutar ett pågående test utan rapport.",
+      "fields": {
+        "channel": {
+          "name": "Kanal",
+          "description": "Laddarens fack, 1 till 4."
+        }
+      }
+    },
+    "choose_cell": {
+      "name": "Välj cell",
+      "description": "Anger vilken cell som sitter i ett fack.",
+      "fields": {
+        "channel": {
+          "name": "Kanal",
+          "description": "Laddarens fack, 1 till 4."
+        },
+        "cell": {
+          "name": "Cell",
+          "description": "Cellens ID i databasen. Tomt: ingen cell."
+        }
+      }
+    },
+    "save_cells": {
+      "name": "Spara celler",
+      "description": "Ersätter hela celldatabasen och skriver en säkerhetskopia.",
+      "fields": {
+        "types": {
+          "name": "Celltyper",
+          "description": "Alla celltyper efter ID."
+        },
+        "cells": {
+          "name": "Celler",
+          "description": "Alla celler efter ID."
+        }
+      }
+    },
+    "create_report": {
+      "name": "Skapa rapport",
+      "description": "Skapar rapporten för ett test från den sparade historiken.",
+      "fields": {
+        "channel": {
+          "name": "Kanal",
+          "description": "Laddarens fack, 1 till 4."
+        },
+        "start": {
+          "name": "Start",
+          "description": "När testet startade."
+        },
+        "end": {
+          "name": "Slut",
+          "description": "När testet slutade. Standard: nu."
+        },
+        "battery": {
+          "name": "Batteri",
+          "description": "Namn i rapporten. Standard: cellen i facket."
+        },
+        "rated": {
+          "name": "Nominell kapacitet",
+          "description": "Standard: celltypens värde."
+        },
+        "program": {
+          "name": "Program",
+          "description": "Programnamn i rapporten."
+        },
+        "outcome": {
+          "name": "Resultat",
+          "description": "Done eller felet."
+        },
+        "cell": {
+          "name": "Cell",
+          "description": "Cellens ID i databasen. Standard: cellen i facket."
+        },
+        "extra": {
+          "name": "Extra mätvärden",
+          "description": "Till exempel ir=45;v_vol=4190."
+        }
+      }
+    },
+    "delete_report": {
+      "name": "Ta bort rapport",
+      "description": "Tar bort en rapport permanent.",
+      "fields": {
+        "tag": {
+          "name": "Rapport",
+          "description": "Rapportens tagg."
+        }
+      }
+    },
+    "sync_reports": {
+      "name": "Synka rapporter",
+      "description": "Bygger om rapportlistan för dashboarden."
+    },
+    "rebuild_reports": {
+      "name": "Bygg om rapporter",
+      "description": "Gör om analys och diagram för befintliga rapporter från historiken.",
+      "fields": {
+        "force": {
+          "name": "Alla rapporter",
+          "description": "Även rapporter som redan är aktuella."
+        }
+      }
+    },
+    "backup_cells": {
+      "name": "Säkerhetskopiera celler",
+      "description": "Sparar celldatabasen i mc3000_cellen.json."
+    },
+    "restore_cells": {
+      "name": "Återställ celler",
+      "description": "Återställer celldatabasen från mc3000_cellen.json."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "cells": {
+        "name": "Celler"
+      },
+      "test": {
+        "name": "Kanal {channel}",
+        "state": {
+          "idle": "Ledig",
+          "enkel": "Körs",
+          "laden1": "Laddning (1/2)",
+          "rust1": "Vila efter laddning",
+          "ontladen": "Mäter kapacitet",
+          "rust2": "Vila efter urladdning",
+          "laden2": "Laddning (2/2)",
+          "rust3": "Vila före IR-test",
+          "ir": "IR-test",
+          "opslag": "Till lagringsspänning",
+          "zo_wacht": "Vila före självurladdning",
+          "zo_meet": "Självurladdning 24 h",
+          "koelen": "Svalnar efter fel",
+          "pauze": "Paus efter fel",
+          "cd": "Laddning + urladdning",
+          "klaar": "Klar",
+          "afgebroken": "Avbruten",
+          "gestopt": "Stoppad"
+        }
+      }
+    },
+    "switch": {
+      "self_discharge": {
+        "name": "Självurladdning i kvalitetstest"
+      }
+    }
+  },
+  "selector": {
+    "program": {
+      "options": {
+        "kwaliteit": "Kvalitetstest",
+        "capaciteit": "Kapacitetstest",
+        "laden": "Laddning",
+        "ontladen": "Urladdning",
+        "opslag": "Lagring",
+        "cyclus": "Cykel",
+        "refresh": "Refresh",
+        "ir": "IR-test"
+      }
+    }
+  },
+  "exceptions": {
+    "unknown_cell": {
+      "message": "Cellen finns inte i celldatabasen."
+    },
+    "no_cell": {
+      "message": "Kanal {channel}: välj en cell först."
+    },
+    "not_connected": {
+      "message": "Kanal {channel}: laddaren är inte ansluten."
+    },
+    "legacy_package": {
+      "message": "Det gamla YAML-paketet mc3000.yaml är fortfarande laddat. Ta bort det och starta om Home Assistant innan du startar ett program."
+    },
+    "not_loaded": {
+      "message": "MC3000-integrationen körs inte."
+    }
+  },
+  "issues": {
+    "legacy_package": {
+      "title": "Ta bort det gamla MC3000-paketet",
+      "description": "Integrationen kör nu testprogrammen själv. Det gamla paketet (packages/mc3000.yaml) är fortfarande laddat, och båda skulle styra laddaren. Program kan inte startas förrän det är borta.\n\nRadera packages/mc3000.yaml och custom_templates/mc3000.jinja och starta om Home Assistant. Dina celler finns kvar."
+    }
+  }
+}

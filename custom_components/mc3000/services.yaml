@@ -1,0 +1,107 @@
+start_program:
+  fields:
+    channel:
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 4
+          mode: box
+    program:
+      required: true
+      selector:
+        select:
+          translation_key: program
+          options:
+            - kwaliteit
+            - capaciteit
+            - laden
+            - ontladen
+            - opslag
+            - cyclus
+            - refresh
+            - ir
+stop_program:
+  fields:
+    channel:
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 4
+          mode: box
+choose_cell:
+  fields:
+    channel:
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 4
+          mode: box
+    cell:
+      selector:
+        text:
+save_cells:
+  fields:
+    types:
+      required: true
+      selector:
+        object:
+    cells:
+      required: true
+      selector:
+        object:
+create_report:
+  fields:
+    channel:
+      required: true
+      selector:
+        number:
+          min: 1
+          max: 4
+          mode: box
+    start:
+      required: true
+      selector:
+        datetime:
+    end:
+      selector:
+        datetime:
+    battery:
+      selector:
+        text:
+    rated:
+      selector:
+        number:
+          min: 0
+          max: 50000
+          mode: box
+          unit_of_measurement: mAh
+    program:
+      selector:
+        text:
+    outcome:
+      selector:
+        text:
+    cell:
+      selector:
+        text:
+    extra:
+      selector:
+        text:
+delete_report:
+  fields:
+    tag:
+      required: true
+      selector:
+        text:
+sync_reports:
+rebuild_reports:
+  fields:
+    force:
+      default: false
+      selector:
+        boolean:
+backup_cells:
+restore_cells:

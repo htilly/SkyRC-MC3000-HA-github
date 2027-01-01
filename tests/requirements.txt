@@ -1,0 +1,8 @@
+pytest-homeassistant==2026.12.4
+homeassistant==2026.12.4
+pytest-xdist
+SQLAlchemy==2.1.9
+home-assistant-frontend==20261125.7
+fnv-hash-fast==2.0.3
+psutil-home-assistant==0.0.1
+Pillow==13.0.0

@@ -3,9 +3,10 @@
 SkyRC MC3000 - publish one channel's finished (or failed) test as a GitHub
 Release, straight from Home Assistant.
 
-Runs inside the HA container via shell_command (see packages/mc3000.yaml),
-triggered by the "MC3000 rapport" automation when a channel goes from an
-active state (Charging / Discharging / Paused) to Done or to any FAULT.
+Runs inside the MC3000 integration (reports.py), which calls configure() and
+main() and supplies states and history directly: no access token needed. It
+also still works stand-alone on the command line, through HA's REST API with
+mc3000_ha_token.
 
 Data source: HA's own history API (the recorder already has every value the
 ESPHome bridge published), so no separate logger is needed. Output format
@@ -15,6 +16,7 @@ workflow keep working unchanged.
 
 Secrets:
   /config/secrets.yaml          mc3000_ha_token: long-lived HA access token
+                                (stand-alone use only)
   /config/secrets.yaml          mc3000_github_token (optional) - otherwise
   /config/esphome/secrets.yaml  github_token is reused (needs "repo" scope)
 
@@ -25,7 +27,6 @@ Usage:
                                                 existing reports from HA history)
   python3 mc3000_report.py --rebuild <tag>      (just one report)
   python3 mc3000_report.py --export             (reports.json + charts for the dashboard card)
-  python3 mc3000_report.py --backup-db / --restore-db   (cell database <-> /config/mc3000_cellen.json)
   python3 mc3000_report.py --push <dir>         (commit files from <dir>/manifest.txt to GitHub)
 
 Settings (/config/mc3000_settings.yaml, all optional):
@@ -89,6 +90,27 @@ SECRETS = "/config/secrets.yaml"
 ESPHOME_SECRETS = "/config/esphome/secrets.yaml"
 LOG_PREFIX = "[mc3000_report]"
 
+# Set by the integration: object with state() and history() that reads
+# Home Assistant directly. None = stand-alone, use the REST API and a token.
+HA_SOURCE = None
+
+
+def configure(config_dir, source, logger):
+    """Called by the integration before every run: config folder, data source,
+    log function, and fresh settings (mc3000_settings.yaml may have changed)."""
+    global SETTINGS, SECRETS, ESPHOME_SECRETS, REPO, STORAGE, HA_SOURCE
+    global LOCAL_DIR, PAGE_DST, log
+    SETTINGS = f"{config_dir}/mc3000_settings.yaml"
+    SECRETS = f"{config_dir}/secrets.yaml"
+    ESPHOME_SECRETS = f"{config_dir}/esphome/secrets.yaml"
+    LOCAL_DIR = f"{config_dir}/www/mc3000"
+    PAGE_DST = f"{LOCAL_DIR}/rapporten.html"
+    settings = _settings()
+    REPO = settings.get("github_repo") or "your-github-user/your-reports-repo"
+    STORAGE = (settings.get("report_storage") or ("github" if settings.get("github_repo") else "local")).lower()
+    HA_SOURCE = source
+    log = logger
+
 TEMP_RISE_WARN_C = 15
 TEMP_ABS_WARN_C = 45
 RESISTANCE_WARN_MOHM = 150
@@ -136,12 +158,14 @@ def _read_yaml(path):
 
 
 def load_secrets():
+    if HA_SOURCE and STORAGE != "github":
+        return None, None
     sec = _read_yaml(SECRETS)
     ha_token = sec.get("mc3000_ha_token")
     # GitHub token: dedicated key in HA's secrets wins, otherwise reuse the
     # (classic, "repo"-scoped) token the ESPHome Device Builder already uses.
     gh_token = sec.get("mc3000_github_token") or _read_yaml(ESPHOME_SECRETS).get("github_token")
-    if not ha_token:
+    if not ha_token and not HA_SOURCE:
         raise SystemExit(f"{LOG_PREFIX} mc3000_ha_token missing in {SECRETS}")
     if not gh_token and STORAGE == "github":
         raise SystemExit(f"{LOG_PREFIX} no GitHub token: set mc3000_github_token in {SECRETS} "
@@ -173,12 +197,8 @@ def http(method, url, token, data=None, content_type="application/json", auth_sc
 
 def ha_number(ha_url, ha_token, entity_id):
     """Numeric state of a helper, or None if missing / 0 / not a number."""
-    try:
-        status, data = http("GET", f"{ha_url}/api/states/{entity_id}", ha_token)
-    except RuntimeError as e:
-        log(f"could not read {entity_id}: {e}")
-        return None
-    if status != 200:
+    data = ha_state(ha_url, ha_token, entity_id)
+    if not data:
         return None
     v = num(data.get("state"), float, 0)
     return v or None
@@ -187,6 +207,8 @@ def ha_number(ha_url, ha_token, entity_id):
 def fetch_history(ha_url, ha_token, channel, start, end):
     prefix = f"skyrc_mc3000_ch{channel}_"
     entities = {col: f"sensor.{prefix}{suf}" for col, suf in FIELDS.items()}
+    if HA_SOURCE:
+        return entities, HA_SOURCE.history(list(entities.values()), start, end)
     q = urllib.parse.urlencode({
         "filter_entity_id": ",".join(entities.values()),
         "end_time": end.isoformat(),
@@ -1161,16 +1183,17 @@ def rebuild(ha_url, ha_token, gh_token, only_tag=None, force=False):
 DEFAULT_HA_URL = _default_ha_url()
 
 # ---------------------------------------------------------------------------
-# Cell database (sensor.mc3000_cellen, kept by the dashboard card through
-# script.mc3000_db_opslaan), local report index for the dashboard, backup.
+# Cell database (sensor.mc3000_cells, kept by the integration) and the local
+# report index for the dashboard.
 # ---------------------------------------------------------------------------
 
-DB_ENTITY = "sensor.mc3000_cellen"
-DB_BACKUP = "/config/mc3000_cellen.json"
+DB_ENTITY = "sensor.mc3000_cells"
 LOCAL_DIR = "/config/www/mc3000"
 
 
 def ha_state(ha_url, ha_token, entity_id):
+    if HA_SOURCE:
+        return HA_SOURCE.state(entity_id)
     try:
         st, data = http("GET", f"{ha_url}/api/states/{entity_id}", ha_token)
     except RuntimeError as e:
@@ -1183,8 +1206,8 @@ def lookup_cell(ha_url, ha_token, channel=None, cell_id=None):
     """Cell variant + its type from the dashboard's cell database, as stored
     in the report: {id, type, type_name, print, note, color}. None if unknown."""
     if not cell_id and channel:
-        st = ha_state(ha_url, ha_token, f"input_text.mc3000_ch{channel}_cel")
-        cell_id = st and st.get("state")
+        st = ha_state(ha_url, ha_token, f"sensor.mc3000_ch{channel}_test")
+        cell_id = ((st or {}).get("attributes") or {}).get("cell")
     if not cell_id or cell_id in ("unknown", "unavailable"):
         return None
     db = (ha_state(ha_url, ha_token, DB_ENTITY) or {}).get("attributes") or {}
@@ -1194,6 +1217,12 @@ def lookup_cell(ha_url, ha_token, channel=None, cell_id=None):
     t = (db.get("types") or {}).get(c.get("type")) or {}
     return {"id": cell_id, "type": c.get("type"), "type_name": t.get("name"), "print": c.get("print") or "",
             "note": c.get("note") or "", "color": c.get("color") or "#888888"}
+
+
+def type_defaults(ha_url, ha_token, cell):
+    """Datasheet values (cap, ir, ...) of a cell's type, {} if unknown."""
+    db = (ha_state(ha_url, ha_token, DB_ENTITY) or {}).get("attributes") or {}
+    return (db.get("types") or {}).get((cell or {}).get("type")) or {}
 
 
 def parse_extra(txt):
@@ -1216,31 +1245,6 @@ def parse_extra(txt):
             except ValueError:
                 out[k] = v
     return out
-
-
-def backup_db(ha_url, ha_token):
-    import os
-    st = ha_state(ha_url, ha_token, DB_ENTITY)
-    attrs = (st or {}).get("attributes") or {}
-    if not attrs.get("types"):
-        log("cell database empty, backup not overwritten")
-        return
-    data = {"types": attrs.get("types"), "cells": attrs.get("cells") or {}, "saved": datetime.now().isoformat()}
-    tmp = DB_BACKUP + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=1)
-    os.replace(tmp, DB_BACKUP)
-    log(f"cell database saved to {DB_BACKUP} ({len(data['cells'])} cells, {len(data['types'])} types)")
-
-
-def restore_db(ha_url, ha_token):
-    with open(DB_BACKUP, encoding="utf-8") as f:
-        data = json.load(f)
-    st, res = http("POST", f"{ha_url}/api/events/mc3000_db_set", ha_token,
-                   {"types": data["types"], "cells": data.get("cells") or {}})
-    if st != 200:
-        raise SystemExit(f"{LOG_PREFIX} restore failed ({st}): {res}")
-    log(f"cell database restored from {DB_BACKUP}")
 
 
 def gh_raw(gh_token, path):
@@ -1468,43 +1472,44 @@ def rebuild_local(ha_url, ha_token, only_tag=None, force=False):
     write_local_index()
 
 
-def main():
+def main(argv=None):
+    """Returns the tag or URL of a new report, else None."""
+    argv = sys.argv[1:] if argv is None else argv
+    if "--init" in argv:
+        # Empty or existing index at startup; GitHub mode syncs by itself.
+        if STORAGE == "local":
+            write_local_index()
+        return
     if STORAGE == "local":
-        if "--delete" in sys.argv:
-            delete_local(sys.argv[sys.argv.index("--delete") + 1])
+        if "--delete" in argv:
+            delete_local(argv[argv.index("--delete") + 1])
             return
-        if "--sync-page" in sys.argv or "--export" in sys.argv:
+        if "--sync-page" in argv or "--export" in argv:
             write_local_index()
             return
-        if "--rebuild-all" in sys.argv or "--rebuild" in sys.argv:
-            only = sys.argv[sys.argv.index("--rebuild") + 1] if "--rebuild" in sys.argv else None
-            rebuild_local(DEFAULT_HA_URL, load_secrets()[0], only_tag=only, force="--force" in sys.argv)
+        if "--rebuild-all" in argv or "--rebuild" in argv:
+            only = argv[argv.index("--rebuild") + 1] if "--rebuild" in argv else None
+            rebuild_local(DEFAULT_HA_URL, load_secrets()[0], only_tag=only, force="--force" in argv)
             return
-    if "--delete" in sys.argv:
+    if "--delete" in argv:
         gh = load_gh_token()
-        delete_report(gh, sys.argv[sys.argv.index("--delete") + 1])
+        delete_report(gh, argv[argv.index("--delete") + 1])
         return
-    if "--sync-page" in sys.argv:
+    if "--sync-page" in argv:
         gh = load_gh_token()
         sync_page(gh)
         export_local(gh)
         return
-    if "--export" in sys.argv:
+    if "--export" in argv:
         export_local(load_gh_token())
         return
-    if "--push" in sys.argv:
-        push_dir(load_gh_token(), sys.argv[sys.argv.index("--push") + 1])
+    if "--push" in argv:
+        push_dir(load_gh_token(), argv[argv.index("--push") + 1])
         return
-    if "--backup-db" in sys.argv:
-        backup_db(DEFAULT_HA_URL, load_secrets()[0])
-        return
-    if "--restore-db" in sys.argv:
-        restore_db(DEFAULT_HA_URL, load_secrets()[0])
-        return
-    if "--rebuild-all" in sys.argv or "--rebuild" in sys.argv:
+    if "--rebuild-all" in argv or "--rebuild" in argv:
         ha_token, gh_token = load_secrets()
-        only = sys.argv[sys.argv.index("--rebuild") + 1] if "--rebuild" in sys.argv else None
-        rebuild(DEFAULT_HA_URL, ha_token, gh_token, only_tag=only, force="--force" in sys.argv)
+        only = argv[argv.index("--rebuild") + 1] if "--rebuild" in argv else None
+        rebuild(DEFAULT_HA_URL, ha_token, gh_token, only_tag=only, force="--force" in argv)
         return
 
     ap = argparse.ArgumentParser()
@@ -1514,7 +1519,7 @@ def main():
     ap.add_argument("--battery", default="Unknown")
     ap.add_argument("--rated", type=float, default=0, help="rated mAh, 0 = unknown")
     ap.add_argument("--rated-ir", type=float, default=0,
-                    help="as-new internal resistance in mOhm; default: the channel's HA helper")
+                    help="as-new internal resistance in mOhm; default: the cell type")
     ap.add_argument("--program", default="Unknown")
     ap.add_argument("--outcome", default="Done")
     ap.add_argument("--cell", default="", help="cell id in the dashboard database; default: the channel's cell")
@@ -1524,16 +1529,22 @@ def main():
     # the connection dropped (RemoteDisconnected). Use the name the cert is for.
     ap.add_argument("--ha-url", default=DEFAULT_HA_URL)
     ap.add_argument("--dry-run", action="store_true", help="print the report, don't publish")
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
 
     ha_token, gh_token = load_secrets()
     start = datetime.fromisoformat(a.start).astimezone()
     end = datetime.fromisoformat(a.end).astimezone() if a.end else datetime.now(timezone.utc).astimezone()
     rated = int(a.rated) or None
-    rated_ir = a.rated_ir or ha_number(a.ha_url, ha_token, f"input_number.mc3000_ch{a.channel}_nominale_weerstand")
+    rated_ir = a.rated_ir or None
 
     # Free tag first: the body and chart path carry the final tag.
     cell = lookup_cell(a.ha_url, ha_token, a.channel, a.cell or None)
+    # Name and rated values from the cell database where the caller has none.
+    defaults = type_defaults(a.ha_url, ha_token, cell)
+    if a.battery.strip().lower() in ("", "unknown", "unavailable"):
+        a.battery = " · ".join(x for x in ((cell or {}).get("type_name"), (cell or {}).get("print")) if x) or "Unknown"
+    rated = rated or int(num(defaults.get("cap"))) or None
+    rated_ir = rated_ir or num(defaults.get("ir")) or None
     extra = parse_extra(a.extra)
     kw = {"cell": cell, "extra": extra, "note": a.note}
     probe = build_report(a.ha_url, ha_token, a.channel, start, end, a.battery, rated, rated_ir,
@@ -1544,7 +1555,7 @@ def main():
         tag = save_local(probe)
         write_local_index()
         log(f"saved {tag} in {LOCAL_DIR}/reports ({len(probe['rows'])} rows)")
-        return
+        return tag
     tag = probe["tag"] if a.dry_run else free_tag(gh_token, probe["tag"])
     rep = probe if tag == probe["tag"] else build_report(
         a.ha_url, ha_token, a.channel, start, end, a.battery, rated, rated_ir, a.program, a.outcome, tag=tag, **kw)
@@ -1552,8 +1563,8 @@ def main():
     if a.dry_run:
         print(rep["body"].replace("{CHART}", f"[chart: {len(rep['svg'])} bytes SVG]\n\n"))
         import os
-        os.makedirs("/config/www/mc3000/charts", exist_ok=True)
-        with open(f"/config/www/mc3000/charts/{tag}.svg", "wb") as f:
+        os.makedirs(f"{LOCAL_DIR}/charts", exist_ok=True)
+        with open(f"{LOCAL_DIR}/charts/{tag}.svg", "wb") as f:
             f.write(rep["svg"])
         log(f"{len(rep['rows'])} rows, tag {tag} (dry run, chart -> /local/mc3000/charts/{tag}.svg, nothing published)")
         return
@@ -1564,6 +1575,7 @@ def main():
         export_local(gh_token)
     except Exception as e:
         log(f"local export failed: {e!r}")
+    return url
 
 
 if __name__ == "__main__":

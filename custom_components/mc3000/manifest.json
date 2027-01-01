@@ -1,0 +1,15 @@
+{
+  "domain": "mc3000",
+  "name": "SkyRC MC3000",
+  "after_dependencies": ["esphome"],
+  "codeowners": ["@htilly"],
+  "config_flow": true,
+  "dependencies": ["frontend", "http", "panel_custom", "recorder"],
+  "documentation": "https://github.com/htilly/SkyRC-MC3000-HA-github",
+  "integration_type": "device",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/htilly/SkyRC-MC3000-HA-github/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "2.0.0"
+}

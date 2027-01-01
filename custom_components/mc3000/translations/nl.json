@@ -1,0 +1,224 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "SkyRC MC3000",
+        "description": "Voegt de MC3000-pagina toe aan de zijbalk, voert de testprogramma's uit en bewaart de rapporten in Home Assistant. Kies welke telefoons een melding krijgen als een programma klaar is. Zonder keuze verschijnt het bericht in Home Assistant.",
+        "data": {
+          "notify_entities": "Telefoons voor meldingen"
+        }
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "SkyRC MC3000",
+        "description": "Voegt de MC3000-pagina toe aan de zijbalk, voert de testprogramma's uit en bewaart de rapporten in Home Assistant. Kies welke telefoons een melding krijgen als een programma klaar is. Zonder keuze verschijnt het bericht in Home Assistant.",
+        "data": {
+          "notify_entities": "Telefoons voor meldingen"
+        }
+      }
+    }
+  },
+  "services": {
+    "start_program": {
+      "name": "Programma starten",
+      "description": "Start een programma op een kanaal met de waarden van de gekozen cel.",
+      "fields": {
+        "channel": {
+          "name": "Kanaal",
+          "description": "Sleuf van de lader, 1 tot en met 4."
+        },
+        "program": {
+          "name": "Programma",
+          "description": "Het te starten programma."
+        }
+      }
+    },
+    "stop_program": {
+      "name": "Programma stoppen",
+      "description": "Stopt het kanaal en beëindigt een lopende test zonder rapport.",
+      "fields": {
+        "channel": {
+          "name": "Kanaal",
+          "description": "Sleuf van de lader, 1 tot en met 4."
+        }
+      }
+    },
+    "choose_cell": {
+      "name": "Cel kiezen",
+      "description": "Bepaalt welke cel in een sleuf zit.",
+      "fields": {
+        "channel": {
+          "name": "Kanaal",
+          "description": "Sleuf van de lader, 1 tot en met 4."
+        },
+        "cell": {
+          "name": "Cel",
+          "description": "Cel-ID in de database. Leeg: geen cel."
+        }
+      }
+    },
+    "save_cells": {
+      "name": "Cellen opslaan",
+      "description": "Vervangt de hele celdatabase en schrijft een back-up.",
+      "fields": {
+        "types": {
+          "name": "Celtypes",
+          "description": "Alle celtypes op ID."
+        },
+        "cells": {
+          "name": "Cellen",
+          "description": "Alle cellen op ID."
+        }
+      }
+    },
+    "create_report": {
+      "name": "Rapport maken",
+      "description": "Maakt het rapport van een test uit de opgeslagen geschiedenis.",
+      "fields": {
+        "channel": {
+          "name": "Kanaal",
+          "description": "Slot van de lader, 1 tot 4."
+        },
+        "start": {
+          "name": "Start",
+          "description": "Wanneer de test begon."
+        },
+        "end": {
+          "name": "Einde",
+          "description": "Wanneer de test eindigde. Standaard: nu."
+        },
+        "battery": {
+          "name": "Batterij",
+          "description": "Naam in het rapport. Standaard: de cel in het slot."
+        },
+        "rated": {
+          "name": "Nominale capaciteit",
+          "description": "Standaard: de waarde van het celtype."
+        },
+        "program": {
+          "name": "Programma",
+          "description": "Programmanaam in het rapport."
+        },
+        "outcome": {
+          "name": "Resultaat",
+          "description": "Done of de fout."
+        },
+        "cell": {
+          "name": "Cel",
+          "description": "Cel-ID in de database. Standaard: de cel in het slot."
+        },
+        "extra": {
+          "name": "Extra metingen",
+          "description": "Bijvoorbeeld ir=45;v_vol=4190."
+        }
+      }
+    },
+    "delete_report": {
+      "name": "Rapport verwijderen",
+      "description": "Verwijdert één rapport definitief.",
+      "fields": {
+        "tag": {
+          "name": "Rapport",
+          "description": "Tag van het rapport."
+        }
+      }
+    },
+    "sync_reports": {
+      "name": "Rapporten synchroniseren",
+      "description": "Bouwt de rapportenlijst voor het dashboard opnieuw op."
+    },
+    "rebuild_reports": {
+      "name": "Rapporten opnieuw opbouwen",
+      "description": "Maakt analyse en grafiek van bestaande rapporten opnieuw uit de geschiedenis.",
+      "fields": {
+        "force": {
+          "name": "Alle rapporten",
+          "description": "Ook rapporten die al actueel zijn."
+        }
+      }
+    },
+    "backup_cells": {
+      "name": "Back-up van cellen",
+      "description": "Bewaart de celdatabase in mc3000_cellen.json."
+    },
+    "restore_cells": {
+      "name": "Cellen herstellen",
+      "description": "Herstelt de celdatabase uit mc3000_cellen.json."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "cells": {
+        "name": "Cellen"
+      },
+      "test": {
+        "name": "Kanaal {channel}",
+        "state": {
+          "idle": "Vrij",
+          "enkel": "Bezig",
+          "laden1": "Laden (1/2)",
+          "rust1": "Rust na laden",
+          "ontladen": "Capaciteit meten",
+          "rust2": "Rust na ontladen",
+          "laden2": "Laden (2/2)",
+          "rust3": "Rust voor IR",
+          "ir": "IR-test",
+          "opslag": "Naar opslagspanning",
+          "zo_wacht": "Rust voor zelfontlading",
+          "zo_meet": "Zelfontlading 24 u",
+          "koelen": "Afkoelen na fout",
+          "pauze": "Pauze na fout",
+          "cd": "Laden + ontladen",
+          "klaar": "Klaar",
+          "afgebroken": "Afgebroken",
+          "gestopt": "Gestopt"
+        }
+      }
+    },
+    "switch": {
+      "self_discharge": {
+        "name": "Zelfontlading in kwaliteitstest"
+      }
+    }
+  },
+  "selector": {
+    "program": {
+      "options": {
+        "kwaliteit": "Kwaliteitstest",
+        "capaciteit": "Capaciteitstest",
+        "laden": "Laden",
+        "ontladen": "Ontladen",
+        "opslag": "Opslag",
+        "cyclus": "Cyclus",
+        "refresh": "Refresh",
+        "ir": "IR-test"
+      }
+    }
+  },
+  "exceptions": {
+    "unknown_cell": {
+      "message": "Deze cel staat niet in de celdatabase."
+    },
+    "no_cell": {
+      "message": "Kanaal {channel}: kies eerst een cel."
+    },
+    "not_connected": {
+      "message": "Kanaal {channel}: de lader is niet verbonden."
+    },
+    "legacy_package": {
+      "message": "Het oude YAML-pakket mc3000.yaml is nog geladen. Verwijder het en herstart Home Assistant voordat je een programma start."
+    },
+    "not_loaded": {
+      "message": "De MC3000-integratie draait niet."
+    }
+  },
+  "issues": {
+    "legacy_package": {
+      "title": "Verwijder het oude MC3000-pakket",
+      "description": "De integratie voert de testprogramma's nu zelf uit. Het oude pakket (packages/mc3000.yaml) is nog geladen, en beide zouden de lader aansturen. Programma's kunnen pas starten als het weg is.\n\nVerwijder packages/mc3000.yaml en custom_templates/mc3000.jinja en herstart Home Assistant. Je cellen blijven bewaard."
+    }
+  }
+}

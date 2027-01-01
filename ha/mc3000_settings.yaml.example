@@ -9,7 +9,3 @@
 report_storage: local
 
 # github_repo: your-user/your-reports-repo
-
-# URL the report script uses to read HA's history. Default: HA's own
-# external_url / internal_url (Settings > System > Network).
-# ha_url: https://homeassistant.local:8123
