@@ -113,6 +113,7 @@ void Mc3000Hub::handle_reply_(const uint8_t *data, size_t len) {
     this->has_channel_[channel.channel] = true;
     this->channel_rx_ms_[channel.channel] = millis();
     this->publish_channel_(channel.channel);
+    this->check_guard_(channel.channel);
   } else if (command == ::mc3000_protocol::CMD_GET_BASIC_DATA) {
     if (!::mc3000_protocol::checksumValid(data, len))
       return;
@@ -123,9 +124,56 @@ void Mc3000Hub::handle_reply_(const uint8_t *data, size_t len) {
     if (::mc3000_protocol::decodeVersionInfo(data, len, this->version_))
       this->has_version_ = true;
   }
-  // CMD_START_CHARGE / CMD_STOP_CHARGE / CMD_SET_PROGRAM acks: no extra
-  // action needed here - the next channel-data poll will reflect the new
-  // status/program via the normal publish_channel_() path above.
+  else if (command == ::mc3000_protocol::CMD_SET_PROGRAM) {
+    // The charger echoes the channel mask once it has received both halves.
+    for (uint8_t i = 0; i < ::mc3000_protocol::CHANNEL_COUNT; i++)
+      if (data[2] & ::mc3000_protocol::channelBit(i))
+        this->program_acked_[i] = true;
+  }
+  // CMD_START_CHARGE / CMD_STOP_CHARGE acks: the next channel-data poll
+  // reflects the new status.
+}
+
+void Mc3000Hub::arm_guard_(uint8_t idx, const ::mc3000_protocol::ChargeProgram &program) {
+  auto &g = this->guard_[idx];
+  g.armed = true;
+  g.seen_running = false;
+  g.strikes = 0;
+  g.charge_ma = program.chargeCurrentMa;
+  g.discharge_ma = program.dischargeCurrentMa;
+}
+
+// Stops a channel that draws clearly more than the program the hub sent, e.g.
+// because the charger silently kept an older program. Two readings in a row, so
+// a single spike does not abort a test.
+void Mc3000Hub::check_guard_(uint8_t idx) {
+  using ::mc3000_protocol::ChannelStatus;
+  auto &g = this->guard_[idx];
+  if (!g.armed)
+    return;
+  const auto &c = this->channel_data_[idx];
+  const bool charging = c.status == ChannelStatus::Charge;
+  const bool discharging = c.status == ChannelStatus::Discharge;
+  if (!charging && !discharging) {
+    if (g.seen_running && c.status != ChannelStatus::Pause)
+      g.armed = false;  // program over: don't police programs set on the charger
+    return;
+  }
+  g.seen_running = true;
+  const uint32_t limit = charging ? g.charge_ma : g.discharge_ma;
+  if (c.milliamps <= limit + limit / 10 + 100) {
+    g.strikes = 0;
+    return;
+  }
+  if (++g.strikes < 2)
+    return;
+  ESP_LOGE(TAG, "Ch%u: %u mA exceeds programmed %u mA - stopping", idx + 1, (unsigned) c.milliamps,
+           (unsigned) limit);
+  this->checks_[idx].active = false;
+  this->stop_charge(idx + 1);
+  char buf[96];
+  snprintf(buf, sizeof(buf), "Ch%u: STOPPED - current above program (%u mA)", idx + 1, (unsigned) c.milliamps);
+  this->apply_result_ = buf;
 }
 
 void Mc3000Hub::publish_channel_(uint8_t idx) {
@@ -343,7 +391,8 @@ void Mc3000Hub::process_checks_() {
     const bool fresh = k.req_ms != 0 && this->channel_rx_ms_[i] > k.req_ms && this->channel_rx_ms_[i] > k.sent_ms;
     char buf[96];
     if (fresh && (c.status == ChannelStatus::Charge || c.status == ChannelStatus::Discharge ||
-                  c.status == ChannelStatus::Pause) && c.mode != k.mode) {
+                  c.status == ChannelStatus::Pause) &&
+                  (c.mode != k.mode || c.batteryType != k.program.batteryType)) {
       // Running its previous program instead of ours: stop it, and send the
       // program again through the queue (it then sees the channel running and
       // waits for the stop to settle) until max_attempts.
@@ -379,6 +428,7 @@ void Mc3000Hub::process_checks_() {
       if (k.attempts < this->max_attempts_) {
         k.attempts++;
         ESP_LOGD(TAG, "Ch%u: not running yet, start again (attempt %u)", i + 1, k.attempts);
+        this->arm_guard_(i, k.program);
         this->start_charge(i + 1);
         k.sent_ms = now;
         k.req_ms = 0;
@@ -512,9 +562,20 @@ void Mc3000Hub::process_apply_() {
 
     case ApplyStep::VERIFY_PROGRAM: {
       const uint32_t age = now - this->step_ms_;
+      if (!this->program_acked_[idx]) {
+        if (age < PROGRAM_VERIFY_MS)
+          break;
+        if (this->prog_attempt_ < this->max_attempts_) {
+          this->set_step_(ApplyStep::PROGRAM);
+        } else {
+          this->finish_job_(false, "NIET toegepast - programma niet bevestigd door lader");
+        }
+        break;
+      }
       if (this->job_.fast) {
         // No read-back: start shortly after the program, check later.
         if (age >= FAST_PROGRAM_MS) {
+          this->arm_guard_(idx, this->job_.program);
           this->start_charge(ch);
           auto &k = this->checks_[idx];
           k.active = true;
@@ -555,6 +616,7 @@ void Mc3000Hub::process_apply_() {
     case ApplyStep::START:
       this->start_attempt_++;
       ESP_LOGD(TAG, "Ch%u: start (attempt %u)", ch, this->start_attempt_);
+      this->arm_guard_(idx, this->job_.program);
       this->start_charge(ch);
       this->last_req_ms_ = 0;
       this->set_step_(ApplyStep::VERIFY_START);
@@ -625,6 +687,7 @@ void Mc3000Hub::start_charge(uint8_t channel_1based) {
 void Mc3000Hub::stop_charge(uint8_t channel_1based) {
   if (channel_1based < 1 || channel_1based > ::mc3000_protocol::CHANNEL_COUNT)
     return;
+  this->guard_[idx_(channel_1based)].armed = false;
   uint8_t mask = ::mc3000_protocol::channelBit(idx_(channel_1based));
   uint8_t packet[::mc3000_protocol::PACKET_SIZE];
   ::mc3000_protocol::buildPacket(::mc3000_protocol::CMD_STOP_CHARGE, &mask, 1, packet, sizeof(packet));
@@ -637,6 +700,7 @@ void Mc3000Hub::set_program(uint8_t channel_1based, const ::mc3000_protocol::Cha
   uint8_t mask = ::mc3000_protocol::channelBit(idx_(channel_1based));
   uint8_t packet1[::mc3000_protocol::PACKET_SIZE];
   uint8_t packet2[::mc3000_protocol::PACKET_SIZE];
+  this->program_acked_[idx_(channel_1based)] = false;
   ::mc3000_protocol::buildSetProgramPackets(program, mask, packet1, packet2);
   this->write_packet_(packet1, sizeof(packet1));
   // The two halves belong together: the charger discards the program when

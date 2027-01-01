@@ -192,6 +192,21 @@ class Mc3000Hub : public esphome::ble_client::BLEClientNode, public PollingCompo
   ApplyJob job_;
   bool job_active_{false};
   ApplyStep step_{ApplyStep::STOP};
+
+  // ---- program safety ----
+  // Set when the charger acknowledged CMD_SET_PROGRAM for a channel.
+  bool program_acked_[::mc3000_protocol::CHANNEL_COUNT] = {false, false, false, false};
+  // Overcurrent guard: limits of the program the hub started on a channel.
+  struct CurrentGuard {
+    bool armed{false};
+    bool seen_running{false};
+    uint8_t strikes{0};
+    uint16_t charge_ma{0};
+    uint16_t discharge_ma{0};
+  };
+  CurrentGuard guard_[::mc3000_protocol::CHANNEL_COUNT];
+  void arm_guard_(uint8_t idx, const ::mc3000_protocol::ChargeProgram &program);
+  void check_guard_(uint8_t idx);
   uint32_t step_ms_{0};        // when the current step began / its command was sent
   uint32_t job_ms_{0};         // when the current job began
   uint32_t last_req_ms_{0};    // last channel-data request we sent for the job
